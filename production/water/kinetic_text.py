@@ -140,6 +140,74 @@ def _format_metric(val: float, decimals: int, has_comma: bool, unit: str) -> str
     return f"{num_s} {unit}"
 
 
+def _layout_opening_title(
+    td: ImageDraw.ImageDraw,
+    topic_title: str,
+    *,
+    max_width: float = 608.0,
+    max_lines: int = 3,
+) -> tuple[ImageFont.FreeTypeFont, list[list[str]], int]:
+    """Responsive opening title layout guaranteeing safe horizontal margins on 720x1280.
+
+    Preserves 44px single/two-line hierarchy for short titles, wraps gracefully to 2 or 3
+    balanced lines, and scales font size down only when needed so text never clips.
+    """
+    words = [w for w in str(topic_title or "").split() if w]
+    if not words:
+        return _font(44, bold=True), [], 44
+
+    def _greedy_wrap(font: ImageFont.FreeTypeFont, limit: int) -> list[list[str]] | None:
+        wrapped: list[list[str]] = []
+        cur: list[str] = []
+        for w in words:
+            cand = " ".join(cur + [w])
+            if not cur or td.textlength(cand, font=font) <= max_width:
+                cur.append(w)
+            else:
+                wrapped.append(cur)
+                cur = [w]
+        if cur:
+            wrapped.append(cur)
+        if len(wrapped) <= limit and all(td.textlength(" ".join(ln), font=font) <= max_width for ln in wrapped):
+            return wrapped
+        return None
+
+    def _best_two_line(font: ImageFont.FreeTypeFont) -> list[list[str]] | None:
+        if len(words) < 2:
+            return None
+        best: tuple[float, list[list[str]]] | None = None
+        for split_i in range(1, len(words)):
+            l1, l2 = words[:split_i], words[split_i:]
+            w1 = td.textlength(" ".join(l1), font=font)
+            w2 = td.textlength(" ".join(l2), font=font)
+            if w1 <= max_width and w2 <= max_width:
+                imbalance = abs(w1 - w2)
+                if best is None or imbalance < best[0]:
+                    best = (imbalance, [l1, l2])
+        return best[1] if best is not None else None
+
+    # 1. Prefer crisp 1-line or balanced 2-line layout at standard sizes (unchanged for short titles)
+    for sz in (44, 38, 34, 30, 27):
+        f = _font(sz, bold=True)
+        if td.textlength(" ".join(words), font=f) <= max_width:
+            return f, [words], sz
+        two = _best_two_line(f)
+        if two is not None:
+            return f, two, sz
+
+    # 2. For long titles (e.g. 10-14 words), wrap cleanly into up to 3 lines with controlled reduction
+    for sz in (30, 27, 24, 22, 20, 18):
+        f = _font(sz, bold=True)
+        wrapped = _greedy_wrap(f, max_lines)
+        if wrapped is not None:
+            return f, wrapped, sz
+
+    # 3. Last-resort safe fallback at 18px: guarantee every line stays inside max_width
+    f = _font(18, bold=True)
+    wrapped = _greedy_wrap(f, max_lines + 1) or [words]
+    return f, wrapped[:max_lines], 18
+
+
 def render_kinetic_opening_title(
     base_rgba: Image.Image,
     topic_title: str,
@@ -170,30 +238,26 @@ def render_kinetic_opening_title(
     ov = Image.new("RGBA", base_rgba.size, (0, 0, 0, 0))
     td = ImageDraw.Draw(ov)
 
-    # Fit into at most 2 crisp balanced lines without ellipsis
-    words = topic_title.split()
-    t_font = _font(44, bold=True)
-    lines: list[list[str]] = [words]
-    for sz in (44, 38, 34, 30):
-        t_font = _font(sz, bold=True)
-        full_w = td.textlength(topic_title, font=t_font)
-        if full_w <= 610:
-            lines = [words]
-            break
-        # Try 2 balanced lines
-        mid = max(1, len(words) // 2)
-        l1, l2 = words[:mid], words[mid:]
-        if max(td.textlength(" ".join(l1), font=t_font), td.textlength(" ".join(l2), font=t_font)) <= 610:
-            lines = [l1, l2]
-            break
+    # Responsive layout with guaranteed safe horizontal margins (never clips at 720px)
+    safe_margin_w = max(320.0, float(base_rgba.size[0]) - 112.0)
+    t_font, lines, chosen_sz = _layout_opening_title(td, topic_title, max_width=safe_margin_w, max_lines=3)
+    if not lines:
+        return base_rgba
 
     cyan = palette.get("primary", "#22D3EE")
     gold = palette.get("gold") or palette.get("secondary", "#F5B942")
     ink = palette.get("ink", "#F8FAFC")
 
     total_words = max(1, sum(len(ln) for ln in lines))
-    line_step = 52 if len(lines) <= 1 else 46
-    base_y = 108.0 + exit_lift
+    if len(lines) <= 1:
+        line_step = 52
+        base_y = 108.0 + exit_lift
+    elif len(lines) == 2:
+        line_step = max(36, int(round(chosen_sz * 1.24)))
+        base_y = 104.0 + exit_lift
+    else:
+        line_step = max(30, int(round(chosen_sz * 1.22)))
+        base_y = 86.0 + exit_lift
     word_idx = 0
 
     for li, ln_words in enumerate(lines):

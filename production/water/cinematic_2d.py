@@ -876,6 +876,43 @@ def render_cinematic_shot(
         from production.water import asset_library as assets_lib
         assets_lib.render_composed_archetype_shot(d, shot, pal, t, shot_idx)
         return
+    # Strip stage/variant suffix (e.g. `eq_surface_reaction:s1_payoff_v2`) and apply vector
+    # multi-camera framing so eq_*, rome_*, semi_* shots render their true subject scene
+    # rather than falling through to a generic fallback!
+    base_kind, _, sub_stage = kind.partition(":")
+    if sub_stage:
+        from production.water import camera_engine
+        st_low = sub_stage.lower()
+        v_num = 0
+        if "_v" in st_low:
+            try:
+                v_num = int(st_low.rsplit("_v", 1)[-1])
+            except ValueError:
+                v_num = 0
+        v_bank = (
+            (1.16, -48.0, -28.0),
+            (1.24,  52.0,  32.0),
+            (1.30, -56.0,  40.0),
+            (1.20,  58.0, -36.0),
+            (1.34,  -8.0,  52.0),
+            (1.26, -38.0, -50.0),
+            (1.32,  44.0,  16.0),
+            (1.18, -60.0,  12.0),
+            (1.28,  24.0, -54.0),
+            (1.36, -48.0, -10.0),
+            (1.22,  54.0,  48.0),
+            (1.33,  12.0, -42.0),
+            (1.19, -28.0,  54.0),
+            (1.27,  60.0, -14.0),
+            (1.35, -40.0,  28.0),
+            (1.23, -16.0, -52.0),
+            (1.29,  36.0,  46.0),
+        )
+        slot = (v_num * 5 + shot_idx * 3 + len(sub_stage)) % len(v_bank)
+        sz, sdx, sdy = v_bank[slot]
+        d = camera_engine.CameraVectorDraw(d, zoom=sz, dx=sdx, dy=sdy)
+        t = (0.11 * (slot % 9) + 0.42 * float(t)) % 1.0
+    kind = base_kind
     char = shot.get("character") or {}
     _rig_fn = globals()["draw_character_rig"]
     # Minimal Character Policy: suppress Layer-1 hardcoded characters whenever shot explicitly omits character
@@ -1648,20 +1685,17 @@ def render_cinematic_shot(
 
     # ==================== UNIVERSAL ADAPTIVE DOCUMENTARY SHOTS ====================
     else:
-        # High-craft adaptive fallback with TerraMind guide character & subject environment
-        _draw_city_skyline(d, pal, 725, t, night=True)
-        cid = str(char.get("id") or "terra_guide")
-        act = str(char.get("action") or "explaining")
-        expr = str(char.get("expression") or "curious")
-        draw_character_rig(d, cid, 210, 760, 1.12, t, action=act, expression=expr, prop=char.get("prop"))
-        # Clean animated evidence board/diagram window beside guide
-        u = _tl(t, 0.08, 0.52, _ease_spring)
-        d.rounded_rectangle((335, 315, 665, 675), radius=18, fill=_rgba(pal["bg_top"], 220), outline=_rgba(prim, 225), width=3)
-        for bi in range(4):
-            bu = _tl(t, 0.14 + bi * 0.10, 0.35, _ease_spring)
-            bh = max(18, int((85 + bi * 52) * bu))
-            bx = 375 + bi * 66
-            d.rounded_rectangle((bx, 635 - bh, bx + 42, 635), radius=8, fill=_rgba(prim if bi % 2 == 0 else sec, 225))
+        # Never render an unrelated generic dashboard bar-chart widget on unknown/fallback shots;
+        # delegate cleanly to the Illustrated Atlas universal diorama.
+        from production.water import atlas_assets
+        atlas_assets.draw_universal_atlas_scene(
+            d,
+            str(shot.get("topic") or shot.get("main_subject") or ""),
+            str(shot.get("narration_segment") or ""),
+            pal,
+            t,
+            shot_index=shot_idx,
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -249,21 +249,28 @@ def _pill(
     alpha: int = 238,
     size: int = 16,
 ) -> None:
-    font = _font(size, bold=True)
+    """Render a crisp callout pill clamped inside safe 720x1280 screen margins even under camera zoom."""
+    from production.water import atlas_assets
+
     txt = str(text or "").strip()
     if not txt:
         return
-    tw = d.textlength(txt, font=font)
+    sd = atlas_assets._screen_draw(d)
+    sx, sy = atlas_assets._to_screen_pt(d, cx, cy)
+    font = _font(size, bold=True)
+    tw = sd.textlength(txt, font=font)
     px = max(14.0, tw * 0.5 + 14.0)
     py = max(14.0, size * 0.78)
-    d.rounded_rectangle(
-        (cx - px, cy - py, cx + px, cy + py),
+    sx = max(px + 18.0, min(702.0 - px, sx))
+    sy = max(py + 218.0, min(1045.0 - py, sy))
+    sd.rounded_rectangle(
+        (sx - px, sy - py, sx + px, sy + py),
         radius=max(8, int(py)),
         fill=_rgba(bg_hex, alpha),
         outline=_rgba(border_hex, alpha),
         width=2,
     )
-    d.text((cx - tw * 0.5, cy - size * 0.55), txt, font=font, fill=_rgba(fg_hex, alpha))
+    sd.text((sx - tw * 0.5, sy - size * 0.55), txt, font=font, fill=_rgba(fg_hex, alpha))
 
 
 def _arrow(
