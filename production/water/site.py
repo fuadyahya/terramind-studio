@@ -610,6 +610,25 @@ def providers():
     })
 
 
+@app.get('/api/providers/health')
+def api_providers_health():
+    """Live Multi-Provider Health Center snapshot (secret-free)."""
+    from core.provider_manager import get_provider_manager
+    mgr = get_provider_manager()
+    return jsonify(mgr.get_health_dashboard(probe_local=True))
+
+
+@app.get('/api/episodes/<job_id>/checkpoints')
+def api_episode_checkpoints(job_id: str):
+    """Return persistent per-stage checkpoint & recovery states for a job."""
+    from core.checkpoint_store import CheckpointStore
+    store = CheckpointStore()
+    return jsonify({
+        "job_id": job_id,
+        "checkpoints": store.list_job_checkpoints(job_id),
+    })
+
+
 @app.get('/api/pillars')
 def pillars():
     """The configured content pillars, for the create-episode selector (E1)."""

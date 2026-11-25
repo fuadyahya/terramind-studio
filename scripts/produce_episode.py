@@ -30,7 +30,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from core.checkpoint_store import CheckpointStore, compute_payload_hash
 from core.duration_policy import estimate_narration_duration_seconds, resolve_duration_policy
+from core.provider_manager import AllProvidersUnavailableError
 from production.water import creative_qa, episode as ep_mod, render, technical_qa
 from production.water.pipeline import AudioEngine
 from production.water.semantic import pipeline_bridge
@@ -81,6 +83,8 @@ def produce_episode(
     out_dir: Path,
     render_profile: str = "production_1080p30",
     resume: bool = False,
+    job_id: str | None = None,
+    checkpoint_db: Path | None = None,
 ) -> dict[str, Any]:
     """Run the full 18-artifact TerraMind production pipeline for one episode."""
     if render_profile not in RENDER_PROFILES:
@@ -93,6 +97,27 @@ def produce_episode(
     prof = RENDER_PROFILES[render_profile]
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    resolved_job_id = job_id or out_dir.name
+    cp_store = CheckpointStore(db_path=checkpoint_db)
+    recovered_stages = cp_store.recover_interrupted_running_stages(resolved_job_id) if resume else 0
+    input_hash = compute_payload_hash({"topic": topic, "pillar": pillar, "scenes": scenes, "render_profile": render_profile})
+
+    def _cp(stage_id: str, agent_name: str, status: str, *, artifact: Path | None = None, validation: str = "", error: str = "", events: list[str] | None = None) -> None:
+        cp_store.save_checkpoint(
+            job_id=resolved_job_id,
+            stage_id=stage_id,
+            agent_name=agent_name,
+            status=status,
+            input_hash=input_hash,
+            output_artifact_path=str(artifact) if artifact else "",
+            provider="local_engine",
+            model=render_profile,
+            completion_time=_utc_now() if status in ("PASSED", "FAILED", "BLOCKED") else "",
+            validation_result=validation,
+            error_details=error,
+            failover_events=events,
+        )
+
     manifest_path = out_dir / "production_manifest.json"
     stages = {
         "input_and_script": "NOT_STARTED",
@@ -107,12 +132,14 @@ def produce_episode(
     }
     manifest: dict[str, Any] = {
         "schema_version": "terramind.production_manifest/1.0",
+        "job_id": resolved_job_id,
         "topic": topic,
         "pillar": pillar,
         "render_profile": render_profile,
         "video_spec": prof,
         "duration_policy": policy,
         "started_at": _utc_now(),
+        "recovered_interrupted_stages": recovered_stages,
         "stages": stages,
         "human_review_status": "PENDING",
     }
@@ -129,6 +156,7 @@ def produce_episode(
 
     # Stage 1: Script, Sources & Config
     stages["input_and_script"] = "RUNNING"
+    _cp("01_input_and_script", "scriptwriter", "RUNNING")
     _update_manifest(manifest_path, manifest)
     full_text = " ".join(scenes)
     est = estimate_narration_duration_seconds(full_text, speech_rate=cfg["audio"]["speech_rate"], scene_count=len(scenes))
@@ -138,10 +166,12 @@ def produce_episode(
     (out_dir / "sources.json").write_text(json.dumps({"topic": topic, "source_policy": "local_verified_scientific_curriculum", "citations": []}, indent=2), encoding="utf-8")
     (out_dir / "render_config.json").write_text(json.dumps({"render_profile": render_profile, "video_spec": prof, "duration_policy": policy, "audio": cfg["audio"]}, indent=2), encoding="utf-8")
     stages["input_and_script"] = "PASSED"
+    _cp("01_input_and_script", "scriptwriter", "PASSED", artifact=out_dir / "04_script.json", validation=f"words={est['word_count']}")
     _update_manifest(manifest_path, manifest)
 
     # Stage 2: Narration TTS (Pocket TTS)
     stages["narration_tts"] = "RUNNING"
+    _cp("02_narration_tts", "voice_artist", "RUNNING")
     _update_manifest(manifest_path, manifest)
     takes_dir = out_dir / "takes"
     takes_dir.mkdir(parents=True, exist_ok=True)
@@ -154,16 +184,20 @@ def produce_episode(
             res = engine.generate_wav(text, raw_p)
             if not res.success or not raw_p.is_file():
                 stages["narration_tts"] = "FAILED"
+                _cp("02_narration_tts", "voice_artist", "FAILED", error=f"Pocket TTS failed on scene {idx}: {getattr(res, 'error', 'unknown')}")
                 _update_manifest(manifest_path, manifest)
                 raise RuntimeError(f"Pocket TTS failed on scene {idx}: {getattr(res, 'error', 'unknown')}")
             engine.normalize_audio(raw_p, wav_p)
         takes.append(str(wav_p))
     stages["narration_tts"] = "PASSED"
+    _cp("02_narration_tts", "voice_artist", "PASSED", artifact=Path(takes[-1]), validation=f"takes={len(takes)}")
     _update_manifest(manifest_path, manifest)
 
     # Stage 3 & 4: Semantic Planning, Storyboard & Render
     stages["semantic_and_storyboard"] = "RUNNING"
     stages["render_and_encode"] = "RUNNING"
+    _cp("03_semantic_and_storyboard", "storyboard_director", "RUNNING")
+    _cp("04_render_and_encode", "video_renderer", "RUNNING")
     _update_manifest(manifest_path, manifest)
     series_lbl, domain_lbl = ep_mod.resolve_identity(pillar, topic)
     ep = {
@@ -184,8 +218,27 @@ def produce_episode(
 
     film_path = out_dir / "film.mp4"
     qa_path = out_dir / "qa.json"
-    if not (resume and film_path.is_file() and qa_path.is_file()):
-        render.build(out_dir, episode=ep)
+    reuse_render = resume and cp_store.can_reuse_checkpoint(resolved_job_id, "04_render_and_encode", input_hash) and film_path.is_file() and qa_path.is_file()
+    if not reuse_render and not (resume and film_path.is_file() and qa_path.is_file()):
+        try:
+            render.build(out_dir, episode=ep)
+        except AllProvidersUnavailableError as exc:
+            stages["render_and_encode"] = "WAITING_FOR_PROVIDER"
+            cp_store.mark_waiting_for_provider(
+                job_id=resolved_job_id,
+                stage_id="04_render_and_encode",
+                agent_name="video_renderer",
+                input_hash=input_hash,
+                error_details=str(exc),
+                failover_events=exc.events,
+            )
+            _update_manifest(manifest_path, manifest)
+            raise
+        except Exception as exc:
+            stages["render_and_encode"] = "RECOVERABLE"
+            _cp("04_render_and_encode", "video_renderer", "RECOVERABLE", error=str(exc))
+            _update_manifest(manifest_path, manifest)
+            raise
     # Persist enriched episode.json + storyboard.json
     if (out_dir / "scene_graphs.json").is_file() and not ep.get("scene_graphs"):
         ep["scene_graphs"] = json.loads((out_dir / "scene_graphs.json").read_text(encoding="utf-8"))
@@ -201,18 +254,23 @@ def produce_episode(
         (out_dir / "episode_timeline.json").write_text(json.dumps(tl, indent=2), encoding="utf-8")
     stages["semantic_and_storyboard"] = "PASSED"
     stages["render_and_encode"] = "PASSED"
+    _cp("03_semantic_and_storyboard", "storyboard_director", "PASSED", artifact=out_dir / "storyboard.json")
+    _cp("04_render_and_encode", "video_renderer", "PASSED", artifact=film_path)
     _update_manifest(manifest_path, manifest)
 
     # Stage 5: Technical QA
     stages["technical_qa"] = "RUNNING"
+    _cp("05_technical_qa", "technical_qa", "RUNNING")
     _update_manifest(manifest_path, manifest)
     tqa = technical_qa.validate_technical_quality(out_dir)
     (out_dir / "technical_qa.json").write_text(json.dumps(tqa, indent=2), encoding="utf-8")
     stages["technical_qa"] = "PASSED" if tqa["status"] == "PASSED" else "FAILED"
+    _cp("05_technical_qa", "technical_qa", stages["technical_qa"], artifact=out_dir / "technical_qa.json", validation=f"{tqa['checks_passed']}/{tqa['checks_total']}")
     _update_manifest(manifest_path, manifest)
 
     # Stage 6: Creative QA + Contact Sheet + Continuous Temporal Window
     stages["creative_and_visual_qa"] = "RUNNING"
+    _cp("06_creative_and_visual_qa", "creative_qa", "RUNNING")
     _update_manifest(manifest_path, manifest)
     cqa = creative_qa.validate_creative_quality(out_dir)
     (out_dir / "creative_qa.json").write_text(json.dumps(cqa, indent=2), encoding="utf-8")
@@ -225,6 +283,7 @@ def produce_episode(
 
     # Stage 7: Semantic, Animation, Fact-Check & Visual QA
     stages["semantic_animation_and_fact_qa"] = "RUNNING"
+    _cp("07_semantic_animation_and_fact_qa", "fact_checker", "RUNNING")
     _update_manifest(manifest_path, manifest)
     sqa = pipeline_bridge.run_production_semantic_qa(out_dir, episode=ep, verify_decoded_video=True)
     aqa = json.loads((out_dir / "animation_qa.json").read_text(encoding="utf-8"))
@@ -234,10 +293,13 @@ def produce_episode(
     (out_dir / "visual_qa.json").write_text(json.dumps(vqa, indent=2), encoding="utf-8")
     stages["creative_and_visual_qa"] = "PASSED" if (cqa["status"] == "PASSED" and vqa["status"] == "PASSED") else "FAILED"
     stages["semantic_animation_and_fact_qa"] = "PASSED" if (sqa["status"] == "PASSED" and aqa["status"] == "PASSED" and vfact["status"] == "PASS") else ("BLOCKED" if vfact["status"] == "BLOCKED" else "FAILED")
+    _cp("06_creative_and_visual_qa", "creative_qa", stages["creative_and_visual_qa"], artifact=out_dir / "visual_qa.json")
+    _cp("07_semantic_animation_and_fact_qa", "fact_checker", stages["semantic_animation_and_fact_qa"], artifact=out_dir / "fact_check_report.json")
 
     # Stage 8: Five-Principle Gate
     fp = json.loads((out_dir / "five_principles_gate.json").read_text(encoding="utf-8"))
     stages["five_principles_gate"] = "PASSED" if fp.get("passed") else "FAILED"
+    _cp("08_five_principles_gate", "creative_director", stages["five_principles_gate"], artifact=out_dir / "five_principles_gate.json")
 
     # Stage 9: Final Packaging (scene breakdown + render log + manifest)
     sgs = json.loads((out_dir / "scene_graphs.json").read_text(encoding="utf-8"))
@@ -265,12 +327,14 @@ def produce_episode(
     )
     (out_dir / "render.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
     stages["final_packaging"] = "PASSED"
+    _cp("09_final_packaging", "packager", "PASSED", artifact=manifest_path)
     manifest["elapsed_seconds"] = elapsed
     manifest["duration_seconds"] = round(dur, 3)
     manifest["overall_automated_status"] = "PASSED" if all(v == "PASSED" for v in stages.values()) else "FAILED"
     _update_manifest(manifest_path, manifest)
 
     return {
+        "job_id": resolved_job_id,
         "topic": topic,
         "render_profile": render_profile,
         "duration_seconds": round(dur, 3),

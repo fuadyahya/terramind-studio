@@ -1621,6 +1621,26 @@ class HybridLLMClient(BaseLLMClient):
                         exc,
                         exc.category,
                     )
+                    # Multi-provider resilient failover when explicitly enabled via LLM_FAILOVER_ENABLED=true
+                    if os.environ.get("LLM_FAILOVER_ENABLED", "").strip().lower() == "true" and exc.retryable:
+                        from core.provider_manager import get_provider_manager
+                        mgr = get_provider_manager()
+                        mp_res = mgr.execute_json(
+                            agent_name=self.agent_role or "manager",
+                            system_prompt=system_prompt,
+                            user_payload=user_payload,
+                        )
+                        self.last_metrics = {
+                            "status": "FAILOVER",
+                            "provider": mp_res["provider"],
+                            "model": mp_res["model"],
+                            "primary_provider": primary_label,
+                            "primary_error": str(exc),
+                            "failover_events": mp_res["failover_events"],
+                            "latency_ms": mp_res["latency_ms"],
+                        }
+                        self.metrics_history.append(self.last_metrics)
+                        return mp_res["raw_text"]
                     if not self.allow_fallback or not exc.retryable:
                         raise
             else:
