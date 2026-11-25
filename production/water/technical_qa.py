@@ -268,11 +268,29 @@ def validate_technical_quality(
     acodec = str(audio.get("codec_name") or "")
     av_delta = abs(audio_dur - duration)
 
-    record("resolution", (width, height) == (LIMITS["width"], LIMITS["height"]),
-           f"{width}x{height}", [width, height], [LIMITS["width"], LIMITS["height"]])
+    # Resolve expected profile (preview_720p24 default vs production_1080p30 when configured)
+    exp_w, exp_h, exp_fps = LIMITS["width"], LIMITS["height"], LIMITS["fps"]
+    exp_max_tp = LIMITS["max_true_peak_dbfs"]
+    render_profile_name = "preview_720p24"
+    for cfg_name in ("render_config.json", "episode.json"):
+        cfg_p = job_dir / cfg_name
+        if cfg_p.is_file():
+            try:
+                cfg_d = json.loads(cfg_p.read_text(encoding="utf-8"))
+                rp = str(cfg_d.get("render_profile") or "")
+                if rp == "production_1080p30":
+                    render_profile_name = rp
+                    exp_w, exp_h, exp_fps = 1080, 1920, "30/1"
+                    exp_max_tp = -1.0
+                    break
+            except Exception:
+                pass
+
+    record("resolution", (width, height) == (exp_w, exp_h),
+           f"{width}x{height} ({render_profile_name})", [width, height], [exp_w, exp_h])
     record("aspect_ratio", abs(aspect - LIMITS["aspect_ratio"]) <= LIMITS["aspect_tolerance"],
            f"{aspect:.4f} (9:16 = {LIMITS['aspect_ratio']:.4f})", round(aspect, 4), "9:16")
-    record("fps", fps == LIMITS["fps"], fps, fps, LIMITS["fps"])
+    record("fps", fps == exp_fps, fps, fps, exp_fps)
     record("video_codec", vcodec == LIMITS["video_codec"], f"{vcodec} ({pix_fmt})", vcodec, LIMITS["video_codec"])
     record("audio_codec", acodec == LIMITS["audio_codec"], acodec, acodec, LIMITS["audio_codec"])
 
@@ -341,7 +359,7 @@ def validate_technical_quality(
     tp = a_eng["true_peak_dbfs"]
     max_vol = a_eng["max_volume_db"]
     lufs_ok = lufs is not None and (LIMITS["min_lufs"] <= lufs <= LIMITS["max_lufs"])
-    tp_ok = tp is not None and tp <= LIMITS["max_true_peak_dbfs"]
+    tp_ok = tp is not None and tp <= exp_max_tp
     clip_ok = max_vol is not None and max_vol <= LIMITS["max_peak_volume_db"]
     silence_ok = a_eng["silence_gap_count"] == 0
 
@@ -350,7 +368,7 @@ def validate_technical_quality(
            lufs, [LIMITS["min_lufs"], LIMITS["max_lufs"]])
     record("audio_true_peak", tp_ok,
            f"{tp:.2f} dBFS" if tp is not None else "unmeasured",
-           tp, f"<= {LIMITS['max_true_peak_dbfs']} dBFS")
+           tp, f"<= {exp_max_tp} dBFS")
     record("audio_clipping", clip_ok,
            f"max_volume={max_vol:.2f} dB" if max_vol is not None else "unmeasured",
            max_vol, f"<= {LIMITS['max_peak_volume_db']} dB")

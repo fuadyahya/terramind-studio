@@ -545,8 +545,8 @@ def plan_episode_scene_graphs(
             "pose": p_pose,
             "expression": p_expr,
             "prop": p_prop,
-            "scale": p_scale,
-            "anchor_x": 0.85,
+            "scale": min(0.58, p_scale),
+            "anchor_x": 0.87,
             "speaking_level": 0.55,
             "lighting_tint": p_tint,
         }

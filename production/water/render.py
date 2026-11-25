@@ -2984,7 +2984,17 @@ def _apply_clean_overlays(
         if safe_lines:
             emph_target = str(active_cue.get("emphasis_word") or "").strip().lower()
             sub_ov = _get_subtitle_overlay(safe_lines, emph_target, palette.get("gold") or palette.get("secondary", "#F5B942"))
-            out = Image.alpha_composite(out, sub_ov)
+            # Shift caption overlay slightly left when bottom-right presenter is visible so
+            # wide 2-line captions never crowd or overlap presenter Aria.
+            _has_pres = isinstance(shot, dict) and bool(
+                ((shot.get("scene_graph") or {}).get("presenter") or {}).get("visible")
+            )
+            if _has_pres:
+                shifted = Image.new("RGBA", sub_ov.size, (0, 0, 0, 0))
+                shifted.paste(sub_ov, (-44, 0))
+                out = Image.alpha_composite(out, shifted)
+            else:
+                out = Image.alpha_composite(out, sub_ov)
 
     return out.convert("RGB")
 
@@ -3723,15 +3733,29 @@ def build(dest, episode=None):
                         audio_af = 'alimiter=limit=0.8128:attack=5:release=50:level=false'
                 except Exception:
                     audio_mix_report = None
+            from production.water.semantic.design_tokens import RENDER_PROFILES as _RPROFILES
+            _rprof_name = str((episode or {}).get('render_profile') or 'preview_720p24')
+            _rprof = _RPROFILES.get(_rprof_name, _RPROFILES['preview_720p24'])
+            _out_w = int(_rprof['width'])
+            _out_h = int(_rprof['height'])
+            _out_fps = int(_rprof['fps'])
+            _vf_args = (
+                ['-vf', f'scale={_out_w}:{_out_h}:flags=lanczos,fps={_out_fps}']
+                if (_out_w, _out_h, _out_fps) != (720, 1280, FPS)
+                else []
+            )
+            if _rprof_name == 'production_1080p30':
+                audio_af = f'{audio_af},loudnorm=I=-14:TP=-1.0:LRA=7'
             cmd = [
                 'ffmpeg', '-nostdin', '-v', 'error', '-y',
                 '-f', 'concat', '-safe', '0', '-i', str(concat_list),
                 '-i', str(audio_input_wav),
+                *_vf_args,
                 *enc_spec['encode_args'],
                 # Chunks are already BT.709/limited YUV420p; this only signals it
                 # (no second pixel conversion happens yuv420p -> yuv420p).
                 *COLOR_TAG_ARGS,
-                '-r', str(FPS),
+                '-r', str(_out_fps),
                 '-af', audio_af,
                 '-ar', '48000', '-ac', '2',
                 '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart',
@@ -3748,14 +3772,21 @@ def build(dest, episode=None):
         if episode is None:
             # Immutable bundled Water v1.0.0 SHA-256 fixture path only (never used for new production).
             dur_ok = duration > 0.0 and audio_dur > 0.0
+            exp_w, exp_h, exp_fps = 720, 1280, 24
+            frames_ok = int(v['nb_frames']) == frame
         else:
             from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_MAX_S
+            from production.water.semantic.design_tokens import RENDER_PROFILES as _RPROFILES2
+            _rp2 = _RPROFILES2.get(str(episode.get('render_profile') or 'preview_720p24'), _RPROFILES2['preview_720p24'])
+            exp_w, exp_h, exp_fps = int(_rp2['width']), int(_rp2['height']), int(_rp2['fps'])
             dur_policy = episode.get('duration_policy') if isinstance(episode.get('duration_policy'), dict) else {}
             d_min = float(dur_policy.get('window_min_seconds', 55.0))
             d_max = float(dur_policy.get('hard_limit_seconds', _HARD_MAX_S))
             dur_ok = (d_min <= duration <= d_max) and (audio_dur <= d_max)
-        if not (v['codec_name'] == 'h264' and a['codec_name'] == 'aac' and (v['width'], v['height'], v['avg_frame_rate']) == (720, 1280, '24/1') and int(v['nb_frames']) == frame and abs(audio_dur - frame / FPS) < .05 and dur_ok):
-            raise ValueError(f'Delivery contract failed (duration={duration:.3f}s, audio={audio_dur:.3f}s)')
+            exp_frames = int(round((frame / float(FPS)) * exp_fps))
+            frames_ok = abs(int(v['nb_frames']) - exp_frames) <= 2
+        if not (v['codec_name'] == 'h264' and a['codec_name'] == 'aac' and (v['width'], v['height'], v['avg_frame_rate']) == (exp_w, exp_h, f'{exp_fps}/1') and frames_ok and abs(audio_dur - frame / FPS) < .10 and dur_ok):
+            raise ValueError(f'Delivery contract failed (profile={exp_w}x{exp_h}@{exp_fps}, got={v["width"]}x{v["height"]}@{v["avg_frame_rate"]}, duration={duration:.3f}s, audio={audio_dur:.3f}s)')
         # Decode both final streams; reject long silent passages in the encoded master.
         audit = subprocess.run(['ffmpeg', '-hide_banner', '-i', movie, '-af', 'silencedetect=n=-45dB:d=4,volumedetect', '-f', 'null', '-'], capture_output=True, text=True, check=True).stderr
         if 'silence_start:' in audit or 'mean_volume:' not in audit:

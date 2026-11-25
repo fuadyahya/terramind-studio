@@ -426,7 +426,7 @@ def _sample_decoded_video_motion(film_path: Path, t0: float, t1: float) -> tuple
             raw = subprocess.check_output(
                 [
                     "ffmpeg", "-nostdin", "-v", "error", "-ss", f"{ts:.3f}",
-                    "-i", str(film_path), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
+                    "-i", str(film_path), "-vf", "scale=720:1280", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-",
                 ],
                 timeout=15,
             )

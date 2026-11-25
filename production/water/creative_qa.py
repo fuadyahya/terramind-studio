@@ -299,7 +299,10 @@ def sample_frames(
                 continue
             if target.is_file():
                 try:
-                    frames.append(Image.open(target).convert("RGB"))
+                    img = Image.open(target).convert("RGB")
+                    if img.size != (720, 1280) and img.size[0] > 0 and img.size[1] > 0:
+                        img = img.resize((720, 1280), Image.Resampling.BILINEAR)
+                    frames.append(img)
                 except OSError:
                     continue
     return frames
