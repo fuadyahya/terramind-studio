@@ -3409,12 +3409,13 @@ def build(dest, episode=None):
             # Immutable bundled Water v1.0.0 SHA-256 fixture path only (never used for new production).
             pre_ok = pre_dur > 0.0
         else:
+            from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_MAX_S
             dur_policy = episode.get('duration_policy') if isinstance(episode.get('duration_policy'), dict) else {}
             d_min = float(dur_policy.get('window_min_seconds', 55.0))
-            d_max = float(dur_policy.get('hard_limit_seconds', 90.0))
-            pre_ok = d_min <= pre_dur < d_max
+            d_max = float(dur_policy.get('hard_limit_seconds', _HARD_MAX_S))
+            pre_ok = d_min <= pre_dur <= d_max
         if not pre_ok:
-            raise ValueError(f'Narration outside delivery window ({pre_dur:.2f}s; must be strictly < {d_max if episode is not None else 90.0:.2f}s)')
+            raise ValueError(f'Narration outside delivery window ({pre_dur:.2f}s; must be <= {d_max if episode is not None else 135.0:.2f}s)')
 
         reused_scenes = []
         rendered_scenes = []
@@ -3722,10 +3723,11 @@ def build(dest, episode=None):
             # Immutable bundled Water v1.0.0 SHA-256 fixture path only (never used for new production).
             dur_ok = duration > 0.0 and audio_dur > 0.0
         else:
+            from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_MAX_S
             dur_policy = episode.get('duration_policy') if isinstance(episode.get('duration_policy'), dict) else {}
             d_min = float(dur_policy.get('window_min_seconds', 55.0))
-            d_max = float(dur_policy.get('hard_limit_seconds', 90.0))
-            dur_ok = (d_min <= duration < d_max) and (audio_dur < d_max)
+            d_max = float(dur_policy.get('hard_limit_seconds', _HARD_MAX_S))
+            dur_ok = (d_min <= duration <= d_max) and (audio_dur <= d_max)
         if not (v['codec_name'] == 'h264' and a['codec_name'] == 'aac' and (v['width'], v['height'], v['avg_frame_rate']) == (720, 1280, '24/1') and int(v['nb_frames']) == frame and abs(audio_dur - frame / FPS) < .05 and dur_ok):
             raise ValueError(f'Delivery contract failed (duration={duration:.3f}s, audio={audio_dur:.3f}s)')
         # Decode both final streams; reject long silent passages in the encoded master.

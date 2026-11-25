@@ -294,7 +294,18 @@ def plan_segment_scene(
     # Step 2: Compose directly from validated declarative primitives (generalizes to unseen topics!)
     objs, labels, cam_move = _compose_declarative_objects(concept)
     is_neutral = all(o.primitive == "neutral_nodes" for o in objs)
-    template_id = matches[0].asset.asset_id if matches else ("univ_neutral_diagram" if is_neutral else "univ_mechanism_cutaway")
+    if matches:
+        template_id = matches[0].asset.asset_id
+    elif is_neutral:
+        template_id = "univ_neutral_diagram"
+    elif concept.hierarchy.domain == "engineering":
+        template_id = "univ_structural_mechanics"
+    elif concept.hierarchy.domain == "biology":
+        template_id = "univ_biological_process"
+    elif concept.hierarchy.domain == "history":
+        template_id = "univ_historical_reconstruction"
+    else:
+        template_id = "univ_mechanism_cutaway"
 
     alignment.scene_id = f"scene_{alignment.segment_id}_{concept.concept[:28]}"
     alignment.selected_assets = [template_id]
@@ -324,18 +335,60 @@ def plan_segment_scene(
     return alignment, sg
 
 
+_VISUAL_STAGE_ARC: tuple[str, ...] = (
+    "establish",
+    "zoom_detail",
+    "cutaway",
+    "force_flow",
+    "micro_mechanism",
+    "synthesis",
+)
+
+_CAMERA_BY_STAGE: dict[str, str] = {
+    "establish": "push_in",
+    "zoom_detail": "zoom_in",
+    "cutaway": "pan_right",
+    "force_flow": "tracking",
+    "micro_mechanism": "pan_left",
+    "synthesis": "pull_out",
+}
+
+
+def _editorial_headline_for(concept: SemanticConcept, stage: str) -> tuple[str, str]:
+    dom = concept.hierarchy.domain.upper()
+    kicker = f"{dom} ATLAS / {stage.replace('_', ' ').upper()}"
+    words = [w for w in concept.concept.replace("_", " ").split() if len(w) >= 3][:2]
+    headline = (" ".join(words).capitalize() + ".") if words else f"{dom.capitalize()}."
+    return kicker, headline
+
+
 def plan_episode_scene_graphs(
     episode: dict[str, Any],
     shots: list[dict[str, Any]] | None = None,
     registry: SemanticAssetRegistry | None = None,
 ) -> tuple[EpisodeSemanticPlan, list[SceneGraph]]:
-    """Run full narrative semantic analysis + scene graph planning for an episode."""
+    """Run full narrative semantic analysis + multi-stage scene graph planning for an episode."""
     plan = analyze_episode_semantics(episode, shots=shots)
     reg = registry or get_default_registry()
     scene_graphs: list[SceneGraph] = []
     prev_asset: str | None = None
+    total = max(1, len(plan.segments))
+    world_id = f"world_{plan.inferred_domain}"
+
     for idx, seg in enumerate(plan.segments):
-        seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}")
+        stage_idx = min(len(_VISUAL_STAGE_ARC) - 1, int((idx / total) * len(_VISUAL_STAGE_ARC)))
+        # Ensure adjacent shots within the same macro beat also vary stage smoothly
+        if idx > 0 and len(plan.segments) >= 6:
+            stage = _VISUAL_STAGE_ARC[(stage_idx + (idx % 2)) % len(_VISUAL_STAGE_ARC)]
+        else:
+            stage = _VISUAL_STAGE_ARC[stage_idx]
+        seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}_{stage}")
+        sg.visual_stage = stage
+        sg.persistent_world_id = world_id
+        sg.camera = SceneCamera(movement=_CAMERA_BY_STAGE.get(stage, "push_in"), intensity=0.10, parallax_strength=0.35)
+        kicker, headline = _editorial_headline_for(seg.primary_concept, stage)
+        sg.editorial_kicker = kicker
+        sg.editorial_headline = headline
         scene_graphs.append(sg)
         if seg.selected_assets:
             prev_asset = seg.selected_assets[0]

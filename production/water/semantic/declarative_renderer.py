@@ -13,6 +13,7 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 from production.water import cinematic_2d
+from production.water.semantic import illustration_kit as ikit
 from production.water.semantic.scene_graph import SceneGraph, SceneObject
 
 
@@ -53,47 +54,55 @@ def _camera_offset(movement: str, t: float, layer: int, intensity: float, parall
     return (0.0, 0.0, 1.0)
 
 
-def _draw_environment(d: ImageDraw.ImageDraw, env_id: str, pal: dict[str, str], w: int, h: int, t: float) -> None:
-    """Render deterministic layered environment backdrop."""
-    top = _hex_rgba(pal["bg_top"])
-    bot = _hex_rgba(pal["bg_bot"])
-    for y in range(0, h, 8):
-        f = y / max(1, h)
-        r = int(top[0] + (bot[0] - top[0]) * f)
-        g = int(top[1] + (bot[1] - top[1]) * f)
-        b = int(top[2] + (bot[2] - top[2]) * f)
-        d.rectangle((0, y, w, y + 8), fill=(r, g, b, 255))
+def _draw_environment(
+    im: Image.Image,
+    d: ImageDraw.ImageDraw,
+    env_id: str,
+    domain: str,
+    pal: dict[str, str],
+    w: int,
+    h: int,
+    t: float,
+    stage: str = "establish",
+) -> None:
+    """Composite cached V2.1-calibrated contoured atmospheric backdrop + domain depth planes."""
+    base = ikit.build_atlas_backdrop(domain, env_id, width=w, height=h)
+    im.paste(base, (0, 0))
 
     if env_id == "biological_cross_section":
-        # Sunlit emerald-teal botanical cutaway background
-        d.rectangle((0, 0, w, 460), fill=(18, 44, 48, 175))
-        d.ellipse((520, 120, 660, 260), fill=_hex_rgba(pal["secondary"], 70))
-        d.rounded_rectangle((46, 290, w - 46, 900), radius=42, fill=(22, 62, 46, 235), outline=_hex_rgba("#6fd39b", 220), width=4)
+        # Sun orb with soft botanical light halo + leaf canopy depth silhouette
+        sx, sy = 565, 225
+        for rr, aa in ((84, 38), (56, 72), (34, 190)):
+            d.ellipse((sx - rr, sy - rr, sx + rr, sy + rr), fill=_hex_rgba(pal["secondary"], aa))
+        if stage in ("establish", "synthesis"):
+            # Macro botanical leaf silhouette & central midrib vein
+            leaf_pts = [(110, 820), (165, 450), (360, 290), (555, 450), (610, 820), (360, 895)]
+            d.polygon(leaf_pts, fill=(24, 78, 54, 215), outline=_hex_rgba("#7be8a8", 210))
+            d.line((360, 310, 360, 880), fill=_hex_rgba("#a8f5c4", 190), width=5)
+            for vi in range(4):
+                vy = 410 + vi * 105
+                d.line((360, vy, 210, vy - 45), fill=_hex_rgba("#8ce8b2", 140), width=3)
+                d.line((360, vy, 510, vy - 45), fill=_hex_rgba("#8ce8b2", 140), width=3)
+        else:
+            # Cutaway mesophyll chamber frame
+            d.rounded_rectangle((42, 285, w - 42, 885), radius=46, fill=(18, 58, 44, 210), outline=_hex_rgba("#7be8a8", 220), width=4)
     elif env_id == "historical_environment":
-        # Warm parchment-stone sunlit horizon for historical reconstructions
-        d.rectangle((0, 0, w, 620), fill=(48, 38, 28, 160))
-        d.polygon([(0, 620), (180, 510), (390, 560), (580, 495), (w, 555), (w, 650), (0, 650)], fill=(78, 60, 42, 225))
-        d.rectangle((0, 620, w, 960), fill=(58, 44, 32, 245))
+        d.polygon([(0, 620), (180, 505), (390, 558), (580, 490), (w, 550), (w, 650), (0, 650)], fill=(82, 64, 44, 225))
+        ikit.draw_rock_strata(d, 0, 620, w, 960, (66, 50, 36), (195, 162, 114), seed=7)
     elif env_id == "earth_orbital_space":
-        # Deep starfield
-        for k in range(36):
+        for k in range(48):
             sx = (k * 97 + 43) % w
-            sy = (k * 131 + 19) % 900
-            d.ellipse((sx, sy, sx + 3, sy + 3), fill=_hex_rgba(pal["ink"], 170))
+            sy = (k * 131 + 19) % 920
+            sz = 2 if k % 3 else 4
+            d.ellipse((sx, sy, sx + sz, sy + sz), fill=_hex_rgba(pal["ink"], 195 if sz == 4 else 120))
     elif env_id in ("subsurface_crust", "subsurface_geological_cross_section"):
-        d.rectangle((0, 460, w, 620), fill=(54, 42, 34, 240))
-        d.rectangle((0, 620, w, 780), fill=(42, 33, 38, 245))
-        d.rectangle((0, 780, w, 960), fill=(62, 30, 28, 248))
-        d.line((0, 460, w, 460), fill=_hex_rgba(pal["secondary"], 200), width=4)
+        ikit.draw_rock_strata(d, 0, 470, w, 950, (54, 42, 36), (180, 145, 112), seed=3)
+        d.line((0, 470, w, 470), fill=_hex_rgba(pal["secondary"], 215), width=4)
     elif env_id in ("urban_valley", "structural_diagram"):
-        d.polygon([(0, 680), (140, 540), (320, 610), (540, 520), (w, 600), (w, 720), (0, 720)], fill=_hex_rgba(pal["surface"], 190))
-        d.rectangle((0, 680, w, 950), fill=(30, 25, 34, 245))
-    else:
-        # Clean grid lines for general explanatory diagrams
-        for gx in range(60, w, 90):
-            d.line((gx, 180, gx, 940), fill=_hex_rgba(pal["grid"], 55), width=1)
-        for gy in range(200, 940, 90):
-            d.line((40, gy, w - 40, gy), fill=_hex_rgba(pal["grid"], 55), width=1)
+        # Multi-plane valley ridges with atmospheric perspective + stratified bedrock cutaway
+        d.polygon([(0, 680), (130, 520), (295, 595), (510, 498), (w, 585), (w, 720), (0, 720)], fill=(26, 48, 66, 215))
+        d.polygon([(0, 690), (190, 595), (380, 640), (600, 580), (w, 645), (w, 720), (0, 720)], fill=(20, 38, 54, 230))
+        ikit.draw_rock_strata(d, 0, 685, w, 960, (36, 32, 42), (128, 168, 192), seed=5)
 
 
 def _draw_primitive_object(
@@ -317,10 +326,11 @@ def render_scene_graph(
 
     im = Image.new("RGBA", (width, height), _hex_rgba(palette["bg_top"]))
     d = ImageDraw.Draw(im, "RGBA")
+    stage = str(getattr(scene_graph, "visual_stage", "establish") or "establish")
 
     # 1. Delegate to validated specialized Atlas/Illustrated renderer when bound
     if scene_graph.specialized_renderer:
-        _draw_environment(d, scene_graph.environment.environment_id, palette, width, height, t)
+        _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
         cinematic_2d.render_cinematic_shot(
             d,
             {"shot_renderer": scene_graph.specialized_renderer},
@@ -330,8 +340,13 @@ def render_scene_graph(
         )
         return im
 
-    # 2. Compose directly from declarative environment + ordered layers + relationships + camera
-    _draw_environment(d, scene_graph.environment.environment_id, palette, width, height, t)
+    # 2. Compose directly from V2.1-calibrated environment + ordered layers + relationships + camera
+    _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
+    ikit.draw_soft_shadow(im, (width * 0.16, height * 0.62, width * 0.84, height * 0.70), radius=18, alpha=95)
+    d = ImageDraw.Draw(im, "RGBA")
+
+    # Stage-specific framing scale & focus so consecutive shots evolve visually
+    stage_scale = {"establish": 0.94, "zoom_detail": 1.12, "cutaway": 1.04, "force_flow": 1.02, "micro_mechanism": 1.16, "synthesis": 0.96}.get(stage, 1.0)
     parent_offsets: dict[str, tuple[float, float]] = {}
     for obj in sorted(scene_graph.objects, key=lambda o: o.layer):
         cdx, cdy, csc = _camera_offset(
@@ -341,8 +356,16 @@ def render_scene_graph(
             scene_graph.camera.intensity,
             scene_graph.camera.parallax_strength,
         )
-        off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc, parent_offsets)
+        off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc * stage_scale, parent_offsets)
         parent_offsets[obj.id] = off
+
+    # Causal force/energy flow indicator overlay on force_flow / micro_mechanism stages
+    if stage in ("force_flow", "micro_mechanism"):
+        ikit.draw_causal_arrow(d, width * 0.22, height * 0.67, width * 0.78, height * 0.67, _hex_rgba(palette["secondary"], 230), width=5, progress=min(1.0, 0.25 + 0.75 * t))
+
+    # V2.1 editorial header (integrated cleanly in upper-left safe zone)
+    if scene_graph.editorial_kicker or scene_graph.editorial_headline:
+        ikit.draw_editorial_header(d, scene_graph.editorial_kicker, scene_graph.editorial_headline, palette)
 
     # 3. Render clamped declarative callout labels
     try:

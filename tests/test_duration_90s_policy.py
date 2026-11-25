@@ -41,48 +41,47 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def test_shipped_settings_enforce_centralized_90s_policy():
     cfg = json.loads((ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
-    assert cfg["max_video_duration_seconds"] == 90
-    assert cfg["hard_duration_limit_seconds"] == 90
-    assert cfg["target_duration_seconds"] == 80
-    assert cfg["target_duration_min_seconds"] == 75
-    assert cfg["target_duration_max_seconds"] == 85
-    assert cfg["target_words_min"] == 185
-    assert cfg["target_words_max"] == 218
+    assert cfg["max_video_duration_seconds"] == 135
+    assert cfg["hard_duration_limit_seconds"] == 135
+    assert cfg["target_duration_seconds"] == 115
+    assert cfg["target_duration_min_seconds"] == 100
+    assert cfg["target_duration_max_seconds"] == 130
+    assert cfg["target_words_min"] == 260
+    assert cfg["target_words_max"] == 345
 
     policy = resolve_duration_policy(cfg)
-    assert MAX_VIDEO_DURATION_SECONDS == 90.0
-    assert HARD_DURATION_LIMIT_SECONDS == 90.0
-    assert policy["max_video_duration_seconds"] == 90.0
-    assert policy["hard_limit_seconds"] == 90.0
-    assert policy["target_seconds"] == 80.0
-    assert policy["min_seconds"] == 75.0
-    assert policy["max_seconds"] == 85.0
-    assert policy["window_min_seconds"] == 70.0
-    assert policy["window_max_seconds"] == 90.0
+    assert MAX_VIDEO_DURATION_SECONDS == 135.0
+    assert HARD_DURATION_LIMIT_SECONDS == 135.0
+    assert policy["max_video_duration_seconds"] == 135.0
+    assert policy["hard_limit_seconds"] == 135.0
+    assert policy["target_seconds"] == 115.0
+    assert policy["min_seconds"] == 100.0
+    assert policy["max_seconds"] == 130.0
+    assert policy["window_min_seconds"] == 95.0
+    assert policy["window_max_seconds"] == 135.0
     assert policy["allowed_overshoot_seconds"] == 0.0
 
-    # Even if a stale caller attempts to configure > 90s, centralized policy caps at 90.0s
+    # Even if a stale caller attempts to configure > 135s, centralized policy caps at 135.0s
     stale_policy = resolve_duration_policy({
-        "target_duration_min_seconds": 100,
-        "target_duration_max_seconds": 130,
-        "max_video_duration_seconds": 135,
+        "target_duration_min_seconds": 150,
+        "target_duration_max_seconds": 180,
+        "max_video_duration_seconds": 200,
     })
-    assert stale_policy["hard_limit_seconds"] == 90.0
-    assert stale_policy["window_max_seconds"] == 90.0
+    assert stale_policy["hard_limit_seconds"] == 135.0
+    assert stale_policy["window_max_seconds"] == 135.0
 
 
 @pytest.mark.parametrize(
     "dur,expected",
     [
-        (75.0, True),
-        (80.0, True),
-        (85.0, True),
-        (89.99, True),
-        (90.00, False),
-        (90.01, False),
-        (90.05, False),
-        (91.00, False),
-        (115.0, False),
+        (95.0, True),
+        (100.0, True),
+        (115.0, True),
+        (130.0, True),
+        (135.0, True),
+        (135.01, False),
+        (136.0, False),
+        (150.0, False),
         (0.0, False),
         (-5.0, False),
         (None, False),
@@ -169,7 +168,7 @@ def _run_mocked_tech_qa(
             return technical_qa.validate_technical_quality(job_dir, require_assets=False)
 
 
-@pytest.mark.parametrize("dur", [75.0, 85.0, 89.95, 89.99])
+@pytest.mark.parametrize("dur", [95.0, 100.0, 115.0, 130.0, 135.0])
 def test_technical_qa_passes_valid_durations_under_90_00(dur):
     rep = _run_mocked_tech_qa(dur, dur)
     assert rep["status"] == "PASSED", rep["failed_checks"]
@@ -177,7 +176,7 @@ def test_technical_qa_passes_valid_durations_under_90_00(dur):
     assert rep["checks"]["duration_window"]["passed"] is True
 
 
-@pytest.mark.parametrize("dur", [90.00, 90.01, 90.05, 91.0, 105.0])
+@pytest.mark.parametrize("dur", [135.01, 136.0, 145.0, 160.0])
 def test_technical_qa_fails_any_duration_at_or_over_90_00(dur):
     rep = _run_mocked_tech_qa(dur, dur)
     assert rep["status"] == "FAILED"
@@ -186,44 +185,44 @@ def test_technical_qa_fails_any_duration_at_or_over_90_00(dur):
 
 
 def test_technical_qa_rejects_missing_duration_metadata():
-    rep = _run_mocked_tech_qa(None, 80.0)
+    rep = _run_mocked_tech_qa(None, 115.0)
     assert rep["status"] == "FAILED"
     assert "hard_duration_limit_90s" in rep["failed_checks"]
     assert "duration_window" in rep["failed_checks"]
 
 
 def test_technical_qa_rejects_invalid_or_corrupted_media():
-    rep_probe_fail = _run_mocked_tech_qa(80.0, 80.0, ffprobe_raises=True)
+    rep_probe_fail = _run_mocked_tech_qa(115.0, 115.0, ffprobe_raises=True)
     assert rep_probe_fail["status"] == "FAILED"
     assert "ffprobe_readable" in rep_probe_fail["failed_checks"]
 
-    rep_corrupt = _run_mocked_tech_qa(80.0, 80.0, decode_errors=3)
+    rep_corrupt = _run_mocked_tech_qa(115.0, 115.0, decode_errors=3)
     assert rep_corrupt["status"] == "FAILED"
     assert "corrupted_frames" in rep_corrupt["failed_checks"]
 
 
 def test_technical_qa_fails_audio_container_rounding_over_90s():
-    """Even if format duration is 89.99s, audio stream at 90.04s MUST FAIL hard 90s gate."""
-    rep = _run_mocked_tech_qa(89.99, 90.04)
+    """Even if format duration is 134.99s, audio stream at 135.04s MUST FAIL ceiling gate."""
+    rep = _run_mocked_tech_qa(134.99, 135.04)
     assert rep["status"] == "FAILED"
     assert "hard_duration_limit_90s" in rep["failed_checks"]
 
 
 def test_technical_qa_fails_av_sync_mismatch():
-    rep = _run_mocked_tech_qa(80.0, 80.25)
+    rep = _run_mocked_tech_qa(115.0, 115.25)
     assert rep["status"] == "FAILED"
     assert "av_sync" in rep["failed_checks"]
 
 
 def test_combined_scene_narration_and_padding_exceeding_90s_detected():
-    # ~200 words at speech_rate 0.96 -> comfortably in 75-85s sweet spot
-    good_script = " ".join(["Light bends upward across heated desert air layers."] * 25)
-    est_good = estimate_narration_duration_seconds(good_script, speech_rate=0.96, scene_count=6)
+    # ~300 words at speech_rate 0.92 -> comfortably in 100-130s target window
+    good_script = " ".join(["Light bends upward across heated desert air layers."] * 37)
+    est_good = estimate_narration_duration_seconds(good_script, speech_rate=0.92, scene_count=6)
     assert TARGET_DURATION_MIN_SECONDS - 5 <= est_good["estimated_video_seconds"] <= TARGET_DURATION_MAX_SECONDS + 5
     assert est_good["exceeds_hard_limit"] is False
 
-    # Combined speech + per-scene breath padding exceeds 90.00s -> flagged exceeds_hard_limit!
-    long_script = " ".join(["Atmospheric refraction bends light through stratified air."] * 42)
+    # Combined speech + per-scene breath padding exceeds 135.00s -> flagged exceeds_hard_limit!
+    long_script = " ".join(["Atmospheric refraction bends light through stratified air."] * 62)
     est_long = estimate_narration_duration_seconds(long_script, speech_rate=0.92, scene_count=8)
     assert est_long["render_padding_seconds"] > 0.0
     assert est_long["estimated_video_seconds"] > MAX_VIDEO_DURATION_SECONDS
@@ -236,7 +235,7 @@ def test_creative_director_caps_storyboard_duration_at_90s_and_defaults_to_80s()
         "scenes": [
             {
                 "scene_number": i,
-                "duration_seconds": 25.0,  # 150s raw sum — must rescale cleanly!
+                "duration_seconds": 30.0,  # 180s raw sum — must rescale cleanly!
                 "visual_description": f"Desert scene {i}",
                 "character_action": "Traveler shields eyes",
                 "camera": "slow push-in",
@@ -252,7 +251,7 @@ def test_creative_director_caps_storyboard_duration_at_90s_and_defaults_to_80s()
 
     out_capped = CreativeDirector._normalize_scenes(
         {**raw_sb, "scenes": [dict(s) for s in raw_sb["scenes"]]},
-        {"target_duration_seconds": 120.0, "hard_duration_limit_seconds": 90.0},
+        {"target_duration_seconds": 160.0, "hard_duration_limit_seconds": 135.0},
     )
     total_capped = sum(s["duration_seconds"] for s in out_capped["scenes"])
     assert total_capped <= MAX_VIDEO_DURATION_SECONDS + 0.01

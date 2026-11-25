@@ -16,16 +16,17 @@ import math
 import re
 from typing import Any
 
-MAX_VIDEO_DURATION_SECONDS: float = 90.0
+MAX_VIDEO_DURATION_SECONDS: float = 135.0
 HARD_DURATION_LIMIT_SECONDS: float = MAX_VIDEO_DURATION_SECONDS
-TARGET_DURATION_SECONDS: float = 80.0
-TARGET_DURATION_MIN_SECONDS: float = 75.0
-TARGET_DURATION_MAX_SECONDS: float = 85.0
+TARGET_DURATION_SECONDS: float = 115.0
+TARGET_DURATION_MIN_SECONDS: float = 100.0
+TARGET_DURATION_MAX_SECONDS: float = 130.0
+MIN_DELIVERY_DURATION_SECONDS: float = 95.0
 ALLOWED_OVERSHOOT_SECONDS: float = 0.0
 DEFAULT_DURATION_TOLERANCE_SECONDS: float = 5.0
 
-TARGET_WORDS_MIN: int = 185
-TARGET_WORDS_MAX: int = 218
+TARGET_WORDS_MIN: int = 260
+TARGET_WORDS_MAX: int = 345
 DEFAULT_SPEECH_RATE: float = 0.92
 BASE_POCKET_TTS_WPS: float = 3.02  # Empirically measured on live Pocket TTS 'alba' voice
 
@@ -180,13 +181,13 @@ def check_hard_duration_limit(
             "reason": "Duration metadata is missing, zero, or non-finite.",
         }
     overshoot = round(max(0.0, dur - limit), 4)
-    passed = dur < limit
+    passed = dur <= limit
     reason = (
-        f"Duration {dur:.2f}s is strictly under the {limit:.2f}s ceiling."
+        f"Duration {dur:.2f}s is within the {limit:.2f}s ceiling."
         if passed
         else (
-            f"HARD LIMIT VIOLATION: duration {dur:.2f}s reaches or exceeds strict < {limit:.2f}s ceiling "
-            f"(overshoot {overshoot:.2f}s; must be strictly under {limit:.2f}s)."
+            f"HARD LIMIT VIOLATION: duration {dur:.2f}s exceeds {limit:.2f}s ceiling "
+            f"(overshoot {overshoot:.2f}s; must be <= {limit:.2f}s)."
         )
     )
     return {

@@ -134,13 +134,13 @@ class SemanticAssetRegistry:
         req_concept = concept.concept.lower()
         req_env = concept.spatial_context.lower()
 
-        # 1. Domain compatibility
-        if "universal" in asset.domain_compatibility:
-            score += 1.0
-            reasons.append("universal_domain_compatible")
-        elif req_domain in asset.domain_compatibility:
+        # 1. Domain compatibility (prefer exact domain match over universal wildcard)
+        if req_domain in asset.domain_compatibility:
             score += 2.5
             reasons.append(f"domain_match:{req_domain}")
+        elif "universal" in asset.domain_compatibility:
+            score += 1.0
+            reasons.append("universal_domain_compatible")
         else:
             return AssetMatchResult(
                 asset=asset,
@@ -450,7 +450,7 @@ def build_default_registry() -> SemanticAssetRegistry:
             description="Four-layer ancient Roman road cross-section with basalt pavers and pozzolana mortar",
             supported_concepts=("historical_roman_road_engineering", "historical_construction"),
             object_type="historical_road",
-            domain_compatibility=("history", "engineering"),
+            domain_compatibility=("history",),
             environment_compatibility=("historical_environment",),
             allowed_actions=("historical_construction",),
             renderer_binding="rome_layered_strata",
@@ -488,13 +488,13 @@ def build_default_registry() -> SemanticAssetRegistry:
             category="declarative_template",
             display_name="Universal Structural & Mechanical Diagram",
             description="Declarative engineering structure with tension/compression vectors and load animation",
-            supported_concepts=("structural_load_distribution", "mechanical_interaction"),
+            supported_concepts=("structural_load_distribution", "mechanical_interaction", "structural_engineering"),
             object_type="structural_bridge",
             domain_compatibility=("engineering", "science", "universal"),
             environment_compatibility=("structural_diagram", "urban_valley", "universal"),
-            allowed_actions=("load_distribution", "buildings_oscillate_laterally", "rotary_drilling"),
+            allowed_actions=("load_distribution", "buildings_oscillate_laterally", "rotary_drilling", "progressive_reveal"),
             provenance="procedurally_generated",
-            quality_score=0.88,
+            quality_score=0.90,
         ),
         SemanticAsset(
             asset_id="univ_orbital_mechanics",

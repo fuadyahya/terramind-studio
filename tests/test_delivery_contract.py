@@ -212,11 +212,13 @@ class DeliveryContractTests(unittest.TestCase):
                "silence_durations_s": []}
         vid = {"decode_returncode": 0, "decode_error_count": 0, "decode_errors": [],
                "black_frame_events": [], "freeze_events": []}
-        p["format"]["duration"] = "80.0"
+        from core.duration_policy import TARGET_DURATION_SECONDS
+        dur_s = float(TARGET_DURATION_SECONDS)
+        p["format"]["duration"] = f"{dur_s:.1f}"
         for s in p["streams"]:
-            s["duration"] = "80.0"
+            s["duration"] = f"{dur_s:.1f}"
             if s["codec_type"] == "video":
-                s["nb_frames"] = "1920"
+                s["nb_frames"] = str(int(round(dur_s * 24)))
         with patch.object(technical_qa, "_run_ffprobe", return_value=p), \
              patch.object(technical_qa, "_measure_audio_engineering", return_value=eng), \
              patch.object(technical_qa, "_measure_video_integrity", return_value=vid):

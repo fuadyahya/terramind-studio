@@ -213,14 +213,17 @@ def analyze_narration_segment(
     end_time: float = 3.5,
     caption: str | None = None,
     local_assistant: Any = None,
+    parent_narration: str = "",
 ) -> NarrativeSegmentAlignment:
     """Extract a validated SemanticConcept and NarrativeSegmentAlignment from a narration segment.
 
-    Supports hybrid deterministic + optional validated local-model assistance.
-    A local model is never the sole authority and any suggestion must pass schema validation.
+    Supports parent-scene semantic context inheritance so short sub-shot clauses
+    (e.g. 'chemical fuel?' or 'across the valley floor') retain their parent scene's
+    subject entities and actions instead of dropping to low-confidence neutral cards.
     """
     text = str(narration or "").strip()
     low = _normalize_for_semantics(text)
+    parent_low = _normalize_for_semantics(parent_narration) if parent_narration else ""
     cap = str(caption if caption is not None else text).strip()
 
     entities: list[SemanticEntity] = []
@@ -244,6 +247,32 @@ def analyze_narration_segment(
             actions.append(act)
             motion_props.append(motion_type)
             evidence.extend(hits[:2])
+
+    # Parent-scene context inheritance for grammatically incomplete sub-shot clauses
+    inherited_from_parent = False
+    if parent_low and (not entities or not actions):
+        if not entities:
+            for canon, kind, role, triggers in _ENTITY_LEXICON:
+                p_hits = [
+                    tr for tr in triggers
+                    if (re.search(rf"\b{re.escape(tr)}\b", parent_low) if len(tr) <= 5 and " " not in tr else (tr in parent_low))
+                ]
+                if p_hits and canon not in seen_ent:
+                    seen_ent.add(canon)
+                    entities.append(SemanticEntity(name=p_hits[0], canonical_type=canon, kind=kind, role=role, properties={"inherited_from_parent": True}))
+                    evidence.append(f"parent:{p_hits[0]}")
+                    inherited_from_parent = True
+                    if len(entities) >= 2:
+                        break
+        if not actions:
+            for act, motion_type, triggers in _ACTION_LEXICON:
+                p_hits = [tr for tr in triggers if tr in parent_low]
+                if p_hits:
+                    actions.append(act)
+                    motion_props.append(motion_type)
+                    evidence.append(f"parent:{p_hits[0]}")
+                    inherited_from_parent = True
+                    break
 
     # Open-domain entity extraction when lexicon has zero hits: extract salient nouns/phrases
     if not entities and text:
@@ -358,12 +387,19 @@ def analyze_episode_semantics(
     pillar = str(episode.get("pillar") or "science").strip()
 
     segments: list[NarrativeSegmentAlignment] = []
+    scenes_by_num = {
+        int(sc.get("scene_number") or (idx + 1)): str(sc.get("narration") or "")
+        for idx, sc in enumerate(episode.get("scenes") or [])
+        if isinstance(sc, dict)
+    }
     if shots:
         for i, sh in enumerate(shots):
             sid = str(sh.get("shot_id") or f"S{i + 1:02d}")
             t0 = float(sh.get("start_seconds") or 0.0)
             dur = float(sh.get("duration_seconds") or 3.2)
             narr = str(sh.get("narration_segment") or sh.get("caption_text") or "")
+            p_num = int(sh.get("parent_scene_number") or sh.get("scene_number") or 0)
+            parent_narr = scenes_by_num.get(p_num, "")
             seg = analyze_narration_segment(
                 narration=narr,
                 topic=topic,
@@ -372,6 +408,7 @@ def analyze_episode_semantics(
                 start_time=t0,
                 end_time=t0 + dur,
                 caption=narr,
+                parent_narration=parent_narr,
             )
             segments.append(seg)
     else:

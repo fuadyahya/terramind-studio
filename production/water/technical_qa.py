@@ -35,6 +35,7 @@ from typing import Any
 
 from core.duration_policy import (
     HARD_DURATION_LIMIT_SECONDS,
+    MIN_DELIVERY_DURATION_SECONDS,
     check_hard_duration_limit,
 )
 from core.utils import word_count
@@ -50,7 +51,7 @@ LIMITS = {
     "fps": "24/1",
     "video_codec": "h264",
     "audio_codec": "aac",
-    "min_duration_seconds": 70.0,
+    "min_duration_seconds": MIN_DELIVERY_DURATION_SECONDS,
     "max_duration_seconds": HARD_DURATION_LIMIT_SECONDS,
     "hard_duration_limit_seconds": HARD_DURATION_LIMIT_SECONDS,
     "max_av_sync_delta_seconds": 0.05,
@@ -303,17 +304,17 @@ def validate_technical_quality(
            f"{a_rate} Hz", a_rate, LIMITS["audio_sample_rate"])
     record("audio_profile_lc", a_profile == LIMITS["audio_profile"],
            f"AAC {a_profile}", a_profile, LIMITS["audio_profile"])
-    record("duration_window", (raw_dur is not None) and (min_dur <= duration < hard_cap) and (duration <= max_dur),
-           f"{duration:.3f}s inside [{min_dur:.1f}, <{max_dur:.1f})s" if raw_dur is not None else "Missing duration metadata",
+    record("duration_window", (raw_dur is not None) and (min_dur <= duration <= hard_cap) and (duration <= max_dur),
+           f"{duration:.3f}s inside [{min_dur:.1f}, {max_dur:.1f}]s" if raw_dur is not None else "Missing duration metadata",
            round(duration, 3) if raw_dur is not None else None, [min_dur, max_dur])
     hard_v = check_hard_duration_limit(raw_dur, hard_limit_seconds=hard_cap)
     hard_a = check_hard_duration_limit(raw_audio_dur, hard_limit_seconds=hard_cap)
     hard_ok = bool(hard_v["passed"] and hard_a["passed"])
     record("hard_duration_limit_90s", hard_ok,
-           f"video={duration:.3f}s, audio={audio_dur:.3f}s (strict ceiling < {hard_cap:.2f}s, 0s overshoot allowed)",
+           f"video={duration:.3f}s, audio={audio_dur:.3f}s (ceiling <= {hard_cap:.2f}s)",
            {"video_seconds": round(duration, 4) if raw_dur is not None else None,
             "audio_seconds": round(audio_dur, 4) if raw_audio_dur is not None else None},
-           f"< {hard_cap:.2f}s")
+           f"<= {hard_cap:.2f}s")
     record("frame_count", nb_frames > 0, f"{nb_frames} frames", nb_frames, "> 0")
     record("av_sync", av_delta <= LIMITS["max_av_sync_delta_seconds"],
            f"delta={av_delta:.4f}s (video={duration:.3f}s, audio={audio_dur:.3f}s)",

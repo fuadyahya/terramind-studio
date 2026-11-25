@@ -202,6 +202,10 @@ class SceneGraph:
     audio_cue: str = "ambient_pulse"
     resolution_strategy: str = "composed_primitive"  # specialized_asset | composed_primitive | neutral_diagram | unresolved
     confidence: float = 0.8
+    visual_stage: str = "establish"  # establish | zoom_detail | cutaway | force_flow | micro_mechanism | synthesis
+    persistent_world_id: str = ""
+    editorial_kicker: str = ""
+    editorial_headline: str = ""
 
     def validate(self) -> list[str]:
         errs: list[str] = []
@@ -238,4 +242,8 @@ class SceneGraph:
             "audio_cue": self.audio_cue,
             "resolution_strategy": self.resolution_strategy,
             "confidence": round(float(self.confidence), 4),
+            "visual_stage": self.visual_stage,
+            "persistent_world_id": self.persistent_world_id,
+            "editorial_kicker": self.editorial_kicker,
+            "editorial_headline": self.editorial_headline,
         }

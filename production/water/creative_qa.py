@@ -1469,6 +1469,24 @@ def _check_art_direction(ctx: dict, motion_plan: list[dict]) -> dict:
             for s in (ctx.get("scenes") or [])
             if isinstance(s, dict) and (s.get("visual_plan") or {}).get("composition")
         ]
+    # Recognize validated Universal Semantic declarative SceneGraphs without weakening gates:
+    # only `composed_primitive` / `specialized_asset` count as subject-specific; `neutral_diagram`
+    # and `unresolved` continue to count as generic fallbacks.
+    sg_list = _load_json(Path(ctx["job_dir"]) / "scene_graphs.json") if ctx.get("job_dir") else None
+    if not isinstance(sg_list, list):
+        sg_list = (ctx.get("episode") or {}).get("scene_graphs")
+    if isinstance(sg_list, list) and sg_list and all(
+        c.split(":", 1)[0] == "universal_concept_flow" for c in qa_comps if c
+    ):
+        qa_comps = [
+            (
+                f"semantic_{sg.get('concept')}:{sg.get('visual_stage') or 'establish'}"
+                if str(sg.get("resolution_strategy") or "") in ("composed_primitive", "specialized_asset")
+                else "universal_concept_flow:neutral_fallback"
+            )
+            for sg in sg_list
+            if isinstance(sg, dict)
+        ]
     comp_bases = [c.split(":", 1)[0] for c in qa_comps if c]
     generic_comp_count = sum(1 for b in comp_bases if b == "universal_concept_flow")
     generic_comp_ratio = (generic_comp_count / len(comp_bases)) if comp_bases else 0.0
@@ -1782,7 +1800,8 @@ def _build_creative_qa_3(
     char_style = str(csb.get("character_style") or "recurring_guide").lower()
     max_char_ratio = 0.35 if char_style == "minimal" else 0.75
     probe_dur = float(((qa_meta.get("probe") or {}).get("format") or {}).get("duration") or 0.0)
-    within_90s = bool(0.0 < probe_dur < 90.0)
+    from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_CAP_S
+    within_90s = bool(0.0 < probe_dur <= _HARD_CAP_S)
 
     dhash_div, mean_dhash_dissim = _compute_frame_sets_dhash_diversity(frame_sets)
     scene_diversity_ratio = float(dhash_div) if dhash_div is not None else within_ep_uniq
@@ -2305,8 +2324,9 @@ def _build_creative_qa_4(
     rep_ratio = max(0.0, min(1.0, 1.0 - uniq_ratio))
 
     # Check meaningful motion across measured scenes (blocking if any scene is static)
+    from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_CAP_S
     static_span = float(c3_metrics.get("max_static_frame_span_seconds") or 0.0)
-    duration_blocked = bool(probe_dur >= 90.0)
+    duration_blocked = bool(probe_dur > _HARD_CAP_S)
     tech_corrupt = bool((ctx.get("film_missing")) or (probe_dur <= 0.0 and (ctx.get("qa") or {}).get("probe") is not None))
 
     # 10 Hard Blocking Conditions (Section 10.2)
@@ -2349,7 +2369,7 @@ def _build_creative_qa_4(
         },
         "duration_reached_or_exceeded_90s": {
             "passed": not duration_blocked,
-            "detail": f"duration={probe_dur:.3f}s (strict ceiling < 90.00s)",
+            "detail": f"duration={probe_dur:.3f}s (ceiling <= {_HARD_CAP_S:.2f}s)",
         },
     }
     blocking_failures = [k for k, v in blocking_conditions.items() if not v["passed"]]
