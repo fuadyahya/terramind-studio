@@ -529,6 +529,34 @@ def plan_episode_scene_graphs(
         sg.editorial_headline = headline
         is_scene_one = (idx == 0) or (seg.segment_id.startswith("S01_") and seg.start_time < 4.5)
         sg.layout_ownership = "opening_title" if is_scene_one else "scene_editorial"
+
+        # Universal TerraMind Presenter ("Aria") state & motion-graphic UI metadata
+        _stage_presenter_map = {
+            "establish": ("pointing", "excited", "none", 0.66, 0.08),
+            "zoom_detail": ("explaining", "smile", "none", 0.60, 0.12),
+            "cutaway": ("showing_diagram", "thinking", "none", 0.56, 0.16),
+            "force_flow": ("pointing", "serious", "none", 0.58, 0.14),
+            "micro_mechanism": ("holding_object", "thinking", "tablet", 0.56, 0.16),
+            "synthesis": ("raising_hand", "smile", "none", 0.64, 0.08),
+        }
+        p_pose, p_expr, p_prop, p_scale, p_tint = _stage_presenter_map.get(stage, ("explaining", "smile", "none", 0.60, 0.10))
+        sg.presenter = {
+            "visible": True,
+            "pose": p_pose,
+            "expression": p_expr,
+            "prop": p_prop,
+            "scale": p_scale,
+            "anchor_x": 0.85,
+            "speaking_level": 0.55,
+            "lighting_tint": p_tint,
+        }
+        _stage_step = {"establish": 1, "zoom_detail": 1, "cutaway": 2, "force_flow": 3, "micro_mechanism": 3, "synthesis": 4}.get(stage, 1)
+        sg.step_index = _stage_step
+        sg.total_steps = 4
+        sg.section_pill = f"{_stage_step}/4 · {headline.rstrip('.').upper()}"
+        # Concise domain-grounded motion chip (max 1 chip to avoid visual clutter)
+        sg.motion_chips = [callout[:28]] if (sub_idx == 0 and not is_scene_one) else []
+
         # Replace raw concept-slug callout with domain-grounded callout
         if sg.labels:
             sg.labels[0] = SceneLabel(text=callout, position=sg.labels[0].position, accent=sg.labels[0].accent)

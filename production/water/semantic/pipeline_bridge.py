@@ -35,6 +35,8 @@ from production.water.semantic.semantic_qa import (
     build_animation_qa_report,
     build_semantic_review_pack,
     evaluate_episode_semantic_qa,
+    evaluate_five_principles_gate,
+    verify_visual_facts,
 )
 
 
@@ -121,6 +123,11 @@ def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
         editorial_kicker=str(data.get("editorial_kicker") or ""),
         editorial_headline=str(data.get("editorial_headline") or ""),
         layout_ownership=str(data.get("layout_ownership") or "scene_editorial"),
+        presenter=dict(data["presenter"]) if isinstance(data.get("presenter"), dict) else None,
+        motion_chips=list(data.get("motion_chips") or []),
+        step_index=int(data.get("step_index") or 0),
+        total_steps=int(data.get("total_steps") or 4),
+        section_pill=str(data.get("section_pill") or ""),
     )
 
 
@@ -144,6 +151,92 @@ def render_scene_graph_dict(
         shot_idx=shot_idx,
         suppress_editorial_header=suppress_editorial_header,
     )
+
+
+def build_research_visual_brief(
+    episode: dict[str, Any],
+    plan: Any,
+    scene_graphs: list[SceneGraph],
+) -> dict[str, Any]:
+    """Generate structured `research_visual_brief.json` (Section 5 contract)."""
+    concepts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for seg, sg in zip(plan.segments, scene_graphs):
+        c_name = seg.primary_concept.concept
+        if c_name in seen:
+            continue
+        seen.add(c_name)
+        stationary = [o.object_type for o in sg.objects if getattr(o, "motion_class", "stationary") == "stationary"]
+        moving = [o.object_type for o in sg.objects if getattr(o, "motion_class", "stationary") == "moving"]
+        concepts.append({
+            "concept": c_name,
+            "domain": seg.primary_concept.hierarchy.domain,
+            "explanation": seg.primary_concept.intended_visual_explanation,
+            "mechanism": seg.intended_visual_action,
+            "scale": seg.primary_concept.properties.get("scale", "meso"),
+            "stationary_objects": stationary,
+            "moving_objects": moving,
+            "misleading_visuals_to_avoid": [
+                "Animating stationary structures without explicit physical force",
+                "Using off-domain metaphors or figurative idioms as literal imagery",
+            ],
+        })
+    return {
+        "schema_version": "terramind.research_visual_brief/1.0",
+        "topic": str(episode.get("topic") or plan.topic),
+        "inferred_domain": plan.inferred_domain,
+        "concepts": concepts,
+    }
+
+
+def build_episode_timeline(
+    episode: dict[str, Any],
+    plan: Any,
+    scene_graphs: list[SceneGraph],
+    *,
+    render_profile: str = "preview_720p24",
+) -> dict[str, Any]:
+    """Generate machine-readable `episode_timeline.json` (Section 19 contract)."""
+    from production.water.semantic.design_tokens import RENDER_PROFILES
+
+    prof = RENDER_PROFILES.get(render_profile, RENDER_PROFILES["preview_720p24"])
+    sub_shots = []
+    for seg, sg in zip(plan.segments, scene_graphs):
+        sub_shots.append({
+            "shot_id": sg.segment_id,
+            "scene_id": sg.scene_id,
+            "start_time": round(float(sg.start_time), 3),
+            "end_time": round(float(sg.end_time), 3),
+            "narration": sg.narration,
+            "caption": sg.caption,
+            "visual_stage": sg.visual_stage,
+            "composition_type": sg.composition_type,
+            "presenter": sg.presenter,
+            "camera": sg.camera.to_dict(),
+            "objects": [o.to_dict() for o in sg.objects],
+            "motion_chips": list(sg.motion_chips),
+            "step_index": sg.step_index,
+            "section_pill": sg.section_pill,
+            "audio_cue": sg.audio_cue,
+            "transition_in": sg.transition_in,
+            "transition_out": sg.transition_out,
+        })
+    return {
+        "schema_version": "terramind.episode_timeline/1.0",
+        "topic": str(episode.get("topic") or plan.topic),
+        "inferred_domain": plan.inferred_domain,
+        "video_spec": {
+            "render_profile": prof["name"],
+            "width": prof["width"],
+            "height": prof["height"],
+            "fps": prof["fps"],
+            "codec": "h264",
+            "pix_fmt": "yuv420p",
+            "color_space": "bt709",
+        },
+        "narration_takes": list(episode.get("takes") or []),
+        "sub_shots": sub_shots,
+    }
 
 
 def attach_semantic_plan_to_episode(
@@ -264,6 +357,12 @@ def attach_semantic_plan_to_episode(
         (dest_dir / "semantic_alignment.json").write_text(json.dumps(alignment_dict, indent=2), encoding="utf-8")
         (dest_dir / "scene_graphs.json").write_text(json.dumps(sg_dicts, indent=2), encoding="utf-8")
         (dest_dir / "asset_selection_report.json").write_text(json.dumps(asset_report, indent=2), encoding="utf-8")
+        (dest_dir / "research_visual_brief.json").write_text(
+            json.dumps(build_research_visual_brief(episode, plan, scene_graphs), indent=2), encoding="utf-8"
+        )
+        (dest_dir / "episode_timeline.json").write_text(
+            json.dumps(build_episode_timeline(episode, plan, scene_graphs), indent=2), encoding="utf-8"
+        )
 
     return {
         "plan": plan,
@@ -402,6 +501,23 @@ def run_production_semantic_qa(
     anim_qa_report = build_animation_qa_report(plan, sgs, qa_report)
     (job_dir / "animation_qa.json").write_text(json.dumps(anim_qa_report, indent=2), encoding="utf-8")
     qa_report["animation_qa_status"] = anim_qa_report["status"]
+
+    vfact = verify_visual_facts(plan, sgs)
+    qa_report["visual_fact_check"] = vfact
+    if vfact["status"] == "BLOCKED":
+        qa_report["status"] = "FAILED"
+        qa_report["blocking_defect_count"] += vfact["issue_count"]
+        qa_report["overall_score_out_of_5"] = min(float(qa_report.get("overall_score_out_of_5", 5.0)), 3.8)
+
+    cre_rep = None
+    if (job_dir / "creative_qa.json").is_file():
+        try:
+            cre_rep = json.loads((job_dir / "creative_qa.json").read_text(encoding="utf-8"))
+        except Exception:
+            cre_rep = None
+    five_p = evaluate_five_principles_gate(plan, sgs, qa_report, anim_qa_report, creative_qa_report=cre_rep)
+    qa_report["five_principles_gate"] = five_p
+    (job_dir / "five_principles_gate.json").write_text(json.dumps(five_p, indent=2), encoding="utf-8")
 
     # Independent decoded-frame verification on actual film.mp4 (never trust planner metadata alone!)
     film_path = job_dir / "film.mp4"

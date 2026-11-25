@@ -232,6 +232,11 @@ class SceneGraph:
     editorial_kicker: str = ""
     editorial_headline: str = ""
     layout_ownership: str = "scene_editorial"  # opening_title | scene_editorial
+    presenter: dict[str, Any] | None = None
+    motion_chips: list[str] = field(default_factory=list)
+    step_index: int = 0
+    total_steps: int = 4
+    section_pill: str = ""
 
     def validate(self) -> list[str]:
         errs: list[str] = []
@@ -276,4 +281,9 @@ class SceneGraph:
             "editorial_kicker": self.editorial_kicker,
             "editorial_headline": self.editorial_headline,
             "layout_ownership": self.layout_ownership,
+            "presenter": dict(self.presenter) if isinstance(self.presenter, dict) else None,
+            "motion_chips": list(self.motion_chips),
+            "step_index": int(self.step_index),
+            "total_steps": int(self.total_steps),
+            "section_pill": self.section_pill,
         }

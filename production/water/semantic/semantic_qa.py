@@ -442,6 +442,105 @@ def evaluate_episode_semantic_qa(
     }
 
 
+def verify_visual_facts(
+    plan: EpisodeSemanticPlan,
+    scene_graphs: list[SceneGraph],
+) -> dict[str, Any]:
+    """Fact-Checker visual mechanism verification (Section 7).
+
+    Returns PASS | NEEDS_REVISION | BLOCKED based on physical mechanism and
+    object-behavior alignment against the narration.
+    """
+    issues: list[dict[str, str]] = []
+    for seg, sg in zip(plan.segments, scene_graphs):
+        concept = seg.primary_concept
+        narr_low = seg.narration.lower()
+        justified_sway = bool(set(concept.actions) & {"buildings_oscillate_laterally", "fault_rupture_slip"})
+        for obj in sg.objects:
+            if obj.object_type in STATIONARY_OBJECT_TYPES and obj.animation.type in ("oscillation", "rotation", "scaling", "translation") and not justified_sway:
+                issues.append({
+                    "segment_id": seg.segment_id,
+                    "severity": "BLOCKED",
+                    "detail": f"Stationary object '{obj.object_type}' animated with '{obj.animation.type}' without physical justification",
+                })
+        # Check for single-step CO2->glucose oversimplification in biology
+        if concept.hierarchy.domain == "biology":
+            for lbl in sg.labels:
+                if "CARBON DIOXIDE -> GLUCOSE" in lbl.text.upper():
+                    issues.append({
+                        "segment_id": seg.segment_id,
+                        "severity": "NEEDS_REVISION",
+                        "detail": "Label oversimplifies multi-step Calvin cycle into single-step CO2 -> Glucose",
+                    })
+        # Check for figurative biological leak inside non-biology narration
+        if plan.inferred_domain not in ("biology", "medicine", "science") and any(
+            e.canonical_type == "biological_cell" for e in concept.entities
+        ):
+            issues.append({
+                "segment_id": seg.segment_id,
+                "severity": "BLOCKED",
+                "detail": f"Biological entity extracted in '{plan.inferred_domain}' episode ('{narr_low[:48]}')",
+            })
+
+    if any(i["severity"] == "BLOCKED" for i in issues):
+        status = "BLOCKED"
+    elif issues:
+        status = "NEEDS_REVISION"
+    else:
+        status = "PASS"
+    return {
+        "standard": "TerraMind Visual Fact-Check Gate v1.0",
+        "status": status,
+        "issue_count": len(issues),
+        "issues": issues,
+    }
+
+
+def evaluate_five_principles_gate(
+    plan: EpisodeSemanticPlan,
+    scene_graphs: list[SceneGraph],
+    semantic_qa_report: dict[str, Any],
+    animation_qa_report: dict[str, Any],
+    creative_qa_report: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Mandatory Five-Principle Final Gate (Section 24).
+
+    Every principle is evaluated independently (YES/NO). A high score in one
+    principle can never compensate for a NO in another.
+    """
+    comp_audit = semantic_qa_report.get("comprehension_audit") or {}
+    compos_audit = semantic_qa_report.get("composition_audit") or {}
+    gates = semantic_qa_report.get("gates") or {}
+    cre = creative_qa_report or {}
+    cre_dims = cre.get("dimensions") or {}
+
+    p1_comprehension = bool(comp_audit.get("passed", True)) and int(semantic_qa_report.get("blocking_defect_count", 0)) == 0
+    p2_alignment = bool((gates.get("gate_a_semantic_planning") or {}).get("passed", False)) and bool((gates.get("gate_c_rendered_visual") or {}).get("passed", False))
+    p3_natural_motion = bool((gates.get("gate_b_animation_execution") or {}).get("passed", False)) and animation_qa_report.get("status") == "PASSED"
+    p4_cinematography = bool(compos_audit.get("passed", True)) and (
+        not cre_dims or (cre_dims.get("camera", {}).get("status") == "PASS" and cre_dims.get("depth", {}).get("status") == "PASS")
+    )
+    first_narr = (plan.segments[0].narration if plan.segments else "").strip()
+    has_hook = ("?" in first_narr) or any(w in first_narr.lower() for w in ("how", "why", "what", "imagine", "ever wondered"))
+    p5_curiosity = bool(has_hook) and (not cre_dims or cre_dims.get("hook", {}).get("status") == "PASS")
+
+    principles = {
+        "1_general_audience_comprehension": "YES" if p1_comprehension else "NO",
+        "2_narration_animation_alignment": "YES" if p2_alignment else "NO",
+        "3_natural_object_behavior": "YES" if p3_natural_motion else "NO",
+        "4_cinematic_camera_and_editing": "YES" if p4_cinematography else "NO",
+        "5_scene_to_scene_curiosity": "YES" if p5_curiosity else "NO",
+    }
+    all_yes = all(v == "YES" for v in principles.values())
+    return {
+        "standard": "TerraMind Five-Principle Final Gate v1.0",
+        "passed": all_yes,
+        "status": "PASSED" if all_yes else "FAILED",
+        "principles": principles,
+        "human_playback_required": True,
+    }
+
+
 def build_animation_qa_report(
     plan: EpisodeSemanticPlan,
     scene_graphs: list[SceneGraph],

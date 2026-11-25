@@ -13,7 +13,8 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageFont
 
 from production.water import cinematic_2d
-from production.water.semantic import illustration_kit as ikit
+from production.water.semantic import design_tokens as dtok, illustration_kit as ikit, motion_graphics as mgraph
+from production.water.semantic.presenter import PresenterState, render_presenter
 from production.water.semantic.scene_graph import SceneGraph, SceneObject
 
 
@@ -549,14 +550,21 @@ def render_scene_graph(
     # Universal layout ownership: opening episode title owns upper header safe zone on Scene 1
     owner = str(getattr(scene_graph, "layout_ownership", "scene_editorial") or "scene_editorial")
     if not suppress_editorial_header and owner != "opening_title":
+        step_i = int(getattr(scene_graph, "step_index", 0) or 0)
+        tot_s = int(getattr(scene_graph, "total_steps", 4) or 4)
+        if step_i > 0:
+            mgraph.draw_step_progress_bar(d, width, int(height * 0.045), step_i, tot_s)
+        sec_pill = str(getattr(scene_graph, "section_pill", "") or "")
+        if sec_pill:
+            mgraph.draw_section_pill(d, width, int(height * 0.058), sec_pill, palette, progress=min(1.0, max(0.25, t * 2.5)))
         if scene_graph.editorial_kicker or scene_graph.editorial_headline:
             ikit.draw_editorial_header(d, scene_graph.editorial_kicker, scene_graph.editorial_headline, palette)
+        for ci, chip_txt in enumerate((getattr(scene_graph, "motion_chips", None) or [])[:2]):
+            cp = mgraph.stagger_progress(t * 3.0, ci, delay_s=0.18, duration_s=0.40)
+            mgraph.draw_motion_chip(d, int(width * 0.055), int(height * 0.185) + ci * 52, chip_txt, palette, progress=cp, tone="accent" if ci == 0 else "primary", width_ref=width)
 
     # 3. Render clamped declarative callout labels
-    try:
-        font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 20)
-    except Exception:
-        font = ImageFont.load_default()
+    font = dtok.load_font("bold", 20)
     for lbl in scene_graph.labels:
         txt = lbl.text.upper()[:42]
         bb = d.textbbox((0, 0), txt, font=font)
@@ -567,5 +575,22 @@ def render_scene_graph(
         fg = (14, 20, 28, 255) if lbl.accent else _hex_rgba(palette["ink"], 250)
         d.rounded_rectangle((lx - tw / 2 - 16, ly - th / 2 - 8, lx + tw / 2 + 16, ly + th / 2 + 8), radius=10, fill=bg, outline=_hex_rgba(palette["primary"], 200), width=2)
         d.text((lx - tw / 2, ly - th / 2), txt, font=font, fill=fg)
+
+    # 4. Composite consistent original TerraMind Presenter ("Aria") cleanly in lower-right safe corner
+    pres_d = getattr(scene_graph, "presenter", None)
+    if isinstance(pres_d, dict) and pres_d.get("visible", False):
+        # Deterministic speaking modulation from normalized segment time t
+        spk_lvl = float(pres_d.get("speaking_level", 0.5)) * (0.5 + 0.5 * math.sin(t * 18.0))
+        p_state = PresenterState(
+            visible=True,
+            pose=str(pres_d.get("pose") or "explaining"),
+            expression=str(pres_d.get("expression") or "smile"),
+            prop=str(pres_d.get("prop") or "none"),
+            scale=float(pres_d.get("scale", 0.58)),
+            anchor_x=float(pres_d.get("anchor_x", 0.85)),
+            speaking_level=spk_lvl,
+            lighting_tint=float(pres_d.get("lighting_tint", 0.10)),
+        )
+        render_presenter(im, p_state, t=t, global_time_s=scene_graph.start_time + t * max(0.5, scene_graph.end_time - scene_graph.start_time))
 
     return im
