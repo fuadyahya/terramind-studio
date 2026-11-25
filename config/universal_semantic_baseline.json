@@ -1,0 +1,28 @@
+{
+  "manifest_version": "1.0",
+  "milestone": "pre-universal-semantic",
+  "created_at": "2026-11-25T11:37:00+07:00",
+  "repository": "/home/fuadyahya/terramind-phase1",
+  "p1_head": "c723499",
+  "p1_tags": [
+    "pre-targeted-upgrade",
+    "reliability-delivery-fixed",
+    "visual-defects-fixed",
+    "golden-regression-added",
+    "creative-qa-calibrated"
+  ],
+  "seismic_correction_included": true,
+  "active_renderer": "water-5.4-illustrated-atlas-bt709-stereo",
+  "active_provider": "atlas_local",
+  "protected_resources": {
+    "golden_reference_path": "/home/fuadyahya/terramind_recovery/v21_original/rebuild_B/selected/V2.1-Follow-the-Bolt.mp4",
+    "golden_reference_sha256": "3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11",
+    "v21_original_source": "/home/fuadyahya/terramind_recovery/v21_original/source/",
+    "screening_room": "/home/fuadyahya/apps/TerraMind-ScreeningRoom-v1.3.0",
+    "p1_controlled_seismic": "/home/fuadyahya/.gemini/antigravity/brain/f560aa5b-0664-40ef-88ff-78b0b38ad4af/scratch/p1_controlled_render/04_seismic_p1_verified/film.mp4"
+  },
+  "baseline_tests": {
+    "full_suite_p1": "1298 passed, 17 skipped, 0 failed, 0 warnings",
+    "seismic_and_p1_targeted": "67 passed, 0 failed, 0 warnings"
+  }
+}
