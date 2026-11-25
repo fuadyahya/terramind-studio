@@ -388,23 +388,90 @@ _CAMERA_BY_STAGE: dict[str, str] = {
 }
 
 
+_STAGE_COMPOSITION_PALETTE: dict[str, tuple[str, ...]] = {
+    "establish": ("wide_establishing", "environmental_perspective", "medium_subject", "overhead_view"),
+    "zoom_detail": ("medium_subject", "macro_detail", "structural_detail", "side_view"),
+    "cutaway": ("cross_sectional_cutaway", "structural_detail", "macro_detail", "side_view"),
+    "force_flow": ("side_view", "tracking_shot", "cross_sectional_cutaway", "structural_detail"),
+    "micro_mechanism": ("macro_detail", "conceptual_diagram", "structural_detail", "cross_sectional_cutaway"),
+    "synthesis": ("environmental_perspective", "wide_establishing", "full_scene_synthesis", "full_scene_synthesis"),
+}
+
+_COMPOSITION_CAMERA_MAP: dict[str, str] = {
+    "wide_establishing": "push_in",
+    "environmental_perspective": "pan_right",
+    "medium_subject": "dolly_in",
+    "macro_detail": "macro_to_micro",
+    "cross_sectional_cutaway": "focus_shift",
+    "structural_detail": "zoom_in",
+    "side_view": "pan_left",
+    "tracking_shot": "tracking",
+    "overhead_view": "dolly_out",
+    "conceptual_diagram": "push_in",
+    "full_scene_synthesis": "pull_out",
+}
+
+
+def select_composition_type(
+    concept: SemanticConcept,
+    stage: str,
+    sub_index: int,
+    prev_composition: str | None = None,
+) -> str:
+    """Select a meaningful shot composition based on narrative intent, scale, and stage.
+
+    Avoids unnecessary back-to-back repetition while preserving spatial continuity.
+    """
+    palette = _STAGE_COMPOSITION_PALETTE.get(stage, ("wide_establishing", "medium_subject", "macro_detail"))
+    narr_low = concept.intended_visual_explanation.lower()
+    scale = str(concept.properties.get("scale") or "meso")
+
+    # Narrative-intent override when scale or cutaway is explicitly indicated
+    if scale == "micro" and stage in ("zoom_detail", "cutaway", "micro_mechanism"):
+        preferred = ("macro_detail", "cross_sectional_cutaway", "conceptual_diagram", "structural_detail")
+        cand = preferred[sub_index % len(preferred)]
+    elif "vertical_transport" in concept.processes and stage in ("establish", "zoom_detail"):
+        preferred = ("wide_establishing", "environmental_perspective", "side_view", "tracking_shot")
+        cand = preferred[sub_index % len(preferred)]
+    elif "cutaway" in narr_low or "subsurface" in narr_low or "beneath" in narr_low:
+        preferred = ("cross_sectional_cutaway", "structural_detail", "side_view", "macro_detail")
+        cand = preferred[sub_index % len(preferred)]
+    else:
+        cand = palette[sub_index % len(palette)]
+
+    # Avoid unnecessary back-to-back repetition (except intentional closing synthesis hold)
+    if prev_composition and cand == prev_composition and stage != "synthesis":
+        for alt in palette:
+            if alt != prev_composition:
+                cand = alt
+                break
+    return cand
+
+
+def select_camera_movement(composition_type: str, stage: str, concept: SemanticConcept) -> str:
+    """Pair composition type and physical process with purposeful, non-random camera movement."""
+    if "vertical_transport" in concept.processes and composition_type in ("side_view", "tracking_shot"):
+        return "tilt_up"
+    return _COMPOSITION_CAMERA_MAP.get(composition_type, _CAMERA_BY_STAGE.get(stage, "push_in"))
+
+
 _STAGE_DOMAIN_HEADLINES: dict[tuple[str, str], tuple[str, str]] = {
     ("biology", "establish"): ("Solar capture.", "SUNLIGHT & LEAF CANOPY"),
     ("biology", "zoom_detail"): ("Chloroplasts.", "CHLOROPLAST THYLAKOID STACKS"),
-    ("biology", "cutaway"): ("Leaf cells.", "MESOPHYLL CELLULAR CUTAWAY"),
-    ("biology", "force_flow"): ("Water splitting.", "PHOTONS SPLIT WATER -> OXYGEN"),
-    ("biology", "micro_mechanism"): ("Glucose assembly.", "CARBON DIOXIDE -> GLUCOSE"),
-    ("biology", "synthesis"): ("Living energy.", "CLOSED PHOTOSYNTHETIC CYCLE"),
+    ("biology", "cutaway"): ("Leaf tissue.", "MESOPHYLL CELLULAR CUTAWAY"),
+    ("biology", "force_flow"): ("Light reactions.", "WATER SPLITTING -> O2 & ELECTRONS"),
+    ("biology", "micro_mechanism"): ("Carbon fixation.", "MULTI-STEP CALVIN CYCLE -> SUGARS"),
+    ("biology", "synthesis"): ("Living energy.", "WHOLE-PLANT ENERGY SYNTHESIS"),
     ("engineering", "establish"): ("Spanning valleys.", "SUSPENSION BRIDGE ARCHITECTURE"),
-    ("engineering", "zoom_detail"): ("Cable tension.", "PARABOLIC CABLE & HANGERS"),
+    ("engineering", "zoom_detail"): ("Cable & saddle.", "MAIN CABLE & TOWER SADDLE"),
     ("engineering", "cutaway"): ("Bedrock anchors.", "SUBSURFACE ANCHORAGE CUTAWAY"),
-    ("engineering", "force_flow"): ("Load path.", "DECK WEIGHT -> CABLE TENSION"),
-    ("engineering", "micro_mechanism"): ("Truss balance.", "COMPRESSION & TENSION NODES"),
-    ("engineering", "synthesis"): ("Equilibrium.", "TENSION-COMPRESSION BALANCE"),
+    ("engineering", "force_flow"): ("Load path.", "DECK -> HANGERS -> MAIN CABLES"),
+    ("engineering", "micro_mechanism"): ("Truss stiffness.", "TRIANGULAR STEEL TRUSS BALANCE"),
+    ("engineering", "synthesis"): ("Equilibrium.", "TENSION-COMPRESSION EQUILIBRIUM"),
     ("geophysics", "establish"): ("Beneath the city.", "TECTONIC FAULT SYSTEM"),
     ("geophysics", "zoom_detail"): ("Elastic rupture.", "STORED ELASTIC STRAIN RELEASE"),
     ("geophysics", "cutaway"): ("Wave mechanics.", "P-WAVE VS S-WAVE PROPAGATION"),
-    ("geophysics", "force_flow"): ("Lateral shear.", "S-WAVE VALLEY OSCILLATION"),
+    ("geophysics", "force_flow"): ("Lateral shear.", "ADJACENT BLOCK LATERAL SHEAR"),
     ("geophysics", "micro_mechanism"): ("Wave detection.", "BOREHOLE SEISMOGRAPH SENSING"),
     ("geophysics", "synthesis"): ("Early warning.", "EPICENTER & ALERT SYSTEM"),
 }
@@ -441,13 +508,22 @@ def plan_episode_scene_graphs(
     total = max(1, len(plan.segments))
     world_id = f"world_{plan.inferred_domain}"
 
+    prev_comp: str | None = None
+    stage_counts: dict[str, int] = {}
     for idx, seg in enumerate(plan.segments):
         stage_idx = min(len(_VISUAL_STAGE_ARC) - 1, int((idx / total) * len(_VISUAL_STAGE_ARC)))
         stage = _VISUAL_STAGE_ARC[stage_idx]
+        sub_idx = stage_counts.get(stage, 0)
+        stage_counts[stage] = sub_idx + 1
+
         seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}_{stage}")
         sg.visual_stage = stage
+        comp = select_composition_type(seg.primary_concept, stage, sub_idx, prev_composition=prev_comp)
+        sg.composition_type = comp
+        prev_comp = comp
         sg.persistent_world_id = world_id
-        sg.camera = SceneCamera(movement=_CAMERA_BY_STAGE.get(stage, "push_in"), intensity=0.10, parallax_strength=0.35)
+        cam_move = select_camera_movement(comp, stage, seg.primary_concept)
+        sg.camera = SceneCamera(movement=cam_move, intensity=0.10, parallax_strength=0.35)
         kicker, headline, callout = _editorial_headline_for(seg.primary_concept, stage)
         sg.editorial_kicker = kicker
         sg.editorial_headline = headline

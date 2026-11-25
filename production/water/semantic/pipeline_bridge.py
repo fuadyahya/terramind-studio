@@ -116,6 +116,7 @@ def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
         resolution_strategy=str(data.get("resolution_strategy") or "composed_primitive"),
         confidence=float(data.get("confidence", 0.8)),
         visual_stage=str(data.get("visual_stage") or "establish"),
+        composition_type=str(data.get("composition_type") or "wide_establishing"),
         persistent_world_id=str(data.get("persistent_world_id") or ""),
         editorial_kicker=str(data.get("editorial_kicker") or ""),
         editorial_headline=str(data.get("editorial_headline") or ""),

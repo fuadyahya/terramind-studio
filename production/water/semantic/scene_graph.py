@@ -42,14 +42,34 @@ VALID_CAMERA_MOVEMENTS = frozenset({
     "static",
     "pan_left",
     "pan_right",
+    "tilt_up",
+    "tilt_down",
     "zoom_in",
     "zoom_out",
     "push_in",
     "pull_out",
+    "dolly_in",
+    "dolly_out",
     "tracking",
     "orbit",
     "dolly",
     "parallax",
+    "focus_shift",
+    "macro_to_micro",
+})
+
+VALID_COMPOSITIONS = frozenset({
+    "wide_establishing",
+    "medium_subject",
+    "macro_detail",
+    "cross_sectional_cutaway",
+    "environmental_perspective",
+    "tracking_shot",
+    "overhead_view",
+    "side_view",
+    "structural_detail",
+    "conceptual_diagram",
+    "full_scene_synthesis",
 })
 
 
@@ -207,6 +227,7 @@ class SceneGraph:
     resolution_strategy: str = "composed_primitive"  # specialized_asset | composed_primitive | neutral_diagram | unresolved
     confidence: float = 0.8
     visual_stage: str = "establish"  # establish | zoom_detail | cutaway | force_flow | micro_mechanism | synthesis
+    composition_type: str = "wide_establishing"
     persistent_world_id: str = ""
     editorial_kicker: str = ""
     editorial_headline: str = ""
@@ -220,6 +241,8 @@ class SceneGraph:
             errs.append("SceneGraph.concept required")
         if self.end_time < self.start_time:
             errs.append("SceneGraph end_time < start_time")
+        if self.composition_type not in VALID_COMPOSITIONS:
+            errs.append(f"Invalid composition_type: {self.composition_type}")
         errs.extend(self.camera.validate())
         valid_ids = {o.id for o in self.objects}
         for obj in self.objects:
@@ -248,6 +271,7 @@ class SceneGraph:
             "resolution_strategy": self.resolution_strategy,
             "confidence": round(float(self.confidence), 4),
             "visual_stage": self.visual_stage,
+            "composition_type": self.composition_type,
             "persistent_world_id": self.persistent_world_id,
             "editorial_kicker": self.editorial_kicker,
             "editorial_headline": self.editorial_headline,

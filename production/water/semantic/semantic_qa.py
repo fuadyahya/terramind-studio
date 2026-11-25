@@ -389,6 +389,25 @@ def evaluate_episode_semantic_qa(
     gate_b_defects = [d for r in results for d in r.defects if d.severity == "blocking" and d.category in ("unjustified_object_motion", "incorrect_stage_transition")]
     gate_c_defects = [d for r in results for d in r.defects if d.severity == "blocking" and d.category in ("unrelated_legacy_renderer", "missing_primary_object", "contradictory_visual")]
 
+    # General-audience visual comprehension & composition repetition checks
+    compositions = [str(getattr(sg, "composition_type", "wide_establishing") or "wide_establishing") for sg in scene_graphs]
+    distinct_comps = sorted(set(compositions))
+    unnecessary_repeats = 0
+    for i in range(1, len(scene_graphs)):
+        same_comp = compositions[i] == compositions[i - 1]
+        same_stage = scene_graphs[i].visual_stage == scene_graphs[i - 1].visual_stage
+        same_cam = scene_graphs[i].camera.movement == scene_graphs[i - 1].camera.movement
+        # Intentional synthesis holds are allowed; identical static/same-camera consecutive shots are flagged
+        if same_comp and same_stage and same_cam and scene_graphs[i].visual_stage != "synthesis":
+            unnecessary_repeats += 1
+    abstract_diagram_segs = [
+        sg.segment_id for sg in scene_graphs
+        if sg.resolution_strategy == "neutral_diagram"
+        or (not sg.specialized_renderer and all(o.primitive == "neutral_nodes" for o in sg.objects))
+    ]
+    comp_diversity = round(len(distinct_comps) / max(1, min(len(scene_graphs), 6)), 3)
+    comprehension_ok = len(abstract_diagram_segs) <= max(1, len(scene_graphs) // 10)
+
     return {
         "standard": "TerraMind Semantic & Animation QA v2.0 (3-Gate)",
         "topic": plan.topic,
@@ -396,7 +415,7 @@ def evaluate_episode_semantic_qa(
         "status": overall_status,
         "overall_score_out_of_5": round(avg_score, 3),
         "overall_confidence": round(avg_conf, 3),
-        "human_review_required": bool(review_needed or failed),
+        "human_review_required": bool(review_needed or failed or not comprehension_ok),
         "segments_total": len(results),
         "segments_passed": sum(1 for r in results if r.status == "PASSED"),
         "segments_needing_review": [r.segment_id for r in review_needed],
@@ -406,6 +425,18 @@ def evaluate_episode_semantic_qa(
             "gate_a_semantic_planning": {"passed": len(gate_a_defects) == 0, "blocking_defects": len(gate_a_defects)},
             "gate_b_animation_execution": {"passed": len(gate_b_defects) == 0, "blocking_defects": len(gate_b_defects)},
             "gate_c_rendered_visual": {"passed": len(gate_c_defects) == 0, "blocking_defects": len(gate_c_defects)},
+        },
+        "composition_audit": {
+            "distinct_compositions": distinct_comps,
+            "distinct_count": len(distinct_comps),
+            "composition_diversity_ratio": comp_diversity,
+            "unnecessary_consecutive_repeats": unnecessary_repeats,
+            "passed": unnecessary_repeats == 0,
+        },
+        "comprehension_audit": {
+            "overly_abstract_segments": abstract_diagram_segs,
+            "abstract_ratio": round(len(abstract_diagram_segs) / max(1, len(scene_graphs)), 3),
+            "passed": comprehension_ok,
         },
         "segments": [r.to_dict() for r in results],
     }

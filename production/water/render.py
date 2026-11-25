@@ -3127,11 +3127,26 @@ def _render_cinematic_shot_frame(
     # illustrated scenes never reveal a 1px edge border on pan!
     if abs(px_cam) > 0.005 or abs(py_cam) > 0.005:
         z_fg = max(z_fg, 1.06)
+    # Purposeful composition-type camera framing for Atlas-native shots (reduces visual
+    # monotony across consecutive sub-shots without moving stationary objects).
+    _comp_t = str((shot.get("scene_graph") or {}).get("composition_type") or "")
+    _comp_zoom_mult, _comp_dx_off, _comp_dy_off = {
+        "wide_establishing": (1.00, 0.0, 0.0),
+        "environmental_perspective": (1.06, -18.0, 8.0),
+        "medium_subject": (1.14, 16.0, -10.0),
+        "macro_detail": (1.24, -22.0, -18.0),
+        "cross_sectional_cutaway": (1.16, 0.0, 22.0),
+        "structural_detail": (1.20, 24.0, -8.0),
+        "side_view": (1.10, -26.0 * (st - 0.5), 0.0),
+        "tracking_shot": (1.14, 0.0, -28.0 * (st - 0.5)),
+        "overhead_view": (1.08, 0.0, -16.0),
+        "full_scene_synthesis": (1.00, 0.0, 0.0),
+    }.get(_comp_t, (1.00, 0.0, 0.0))
     vec_fd = camera_engine.CameraVectorDraw(
         raw_fd,
-        zoom=z_fg,
-        dx=-px_cam * W * 0.22,
-        dy=-py_cam * H * 0.12,
+        zoom=z_fg * _comp_zoom_mult,
+        dx=-px_cam * W * 0.22 + _comp_dx_off,
+        dy=-py_cam * H * 0.12 + _comp_dy_off,
     )
 
     rname = str(shot.get("shot_renderer") or "")

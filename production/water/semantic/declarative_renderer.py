@@ -38,19 +38,29 @@ def _hex_rgba(hx: str, alpha: int = 255) -> tuple[int, int, int, int]:
 
 
 def _camera_offset(movement: str, t: float, layer: int, intensity: float, parallax: float) -> tuple[float, float, float]:
-    """Return deterministic (dx, dy, scale_factor) for a given layer at normalized time t."""
+    """Return deterministic, eased (dx, dy, scale_factor) for purposeful camera movement."""
     depth_mult = 0.45 + 0.35 * layer * parallax
-    u = max(0.0, min(1.0, float(t)))
+    u_raw = max(0.0, min(1.0, float(t)))
+    # Smooth ease-in-out cubic so camera motion feels cinematic, never robotic
+    u = 3.0 * u_raw * u_raw - 2.0 * u_raw * u_raw * u_raw
     if movement == "pan_right":
-        return (-48.0 * u * depth_mult, 0.0, 1.0)
+        return (-48.0 * (u - 0.5) * depth_mult, 0.0, 1.0)
     if movement == "pan_left":
-        return (48.0 * u * depth_mult, 0.0, 1.0)
-    if movement in ("push_in", "zoom_in"):
+        return (48.0 * (u - 0.5) * depth_mult, 0.0, 1.0)
+    if movement == "tilt_up":
+        return (0.0, 42.0 * (u - 0.5) * depth_mult, 1.02)
+    if movement == "tilt_down":
+        return (0.0, -42.0 * (u - 0.5) * depth_mult, 1.02)
+    if movement in ("push_in", "zoom_in", "dolly_in"):
         return (0.0, 0.0, 1.0 + intensity * u)
-    if movement in ("pull_out", "zoom_out"):
+    if movement == "macro_to_micro":
+        return (0.0, -14.0 * u * depth_mult, 1.0 + (intensity + 0.08) * u)
+    if movement == "focus_shift":
+        return (12.0 * (u - 0.5) * depth_mult, -8.0 * (u - 0.5) * depth_mult, 1.04 + 0.04 * u)
+    if movement in ("pull_out", "zoom_out", "dolly_out"):
         return (0.0, 0.0, 1.0 + intensity * (1.0 - u))
     if movement == "tracking":
-        return (30.0 * math.sin(u * math.pi) * depth_mult, -12.0 * u * depth_mult, 1.0 + 0.04 * u)
+        return (28.0 * math.sin(u * math.pi) * depth_mult, -12.0 * u * depth_mult, 1.0 + 0.04 * u)
     return (0.0, 0.0, 1.0)
 
 
@@ -117,6 +127,7 @@ def _draw_primitive_object(
     cam_scale: float,
     parent_offsets: dict[str, tuple[float, float]],
     stage: str = "establish",
+    composition_type: str = "wide_establishing",
 ) -> tuple[float, float]:
     """Render one reusable SceneObject primitive and return its computed (dx, dy) for child relationships."""
     cx = obj.position[0] * w + cam_dx
@@ -153,7 +164,18 @@ def _draw_primitive_object(
     surf = _hex_rgba(pal["surface"], 245)
 
     p = obj.primitive
-    if p == "buildings":
+    if p in ("buildings", "urban_building"):
+        # Clear lateral-shear adjacent rock-block displacement cutaway when force_flow/cutaway
+        if stage in ("force_flow", "cutaway") or composition_type == "cross_sectional_cutaway":
+            slip = 26.0 * math.sin(t * 6.0)
+            y_ground = cy + 30
+            # Left crustal block moving right/left opposite to right block across fault line
+            d.rectangle((50 + slip, y_ground, cx - 8 + slip, y_ground + 135), fill=(62, 52, 48, 245), outline=prim, width=3)
+            d.rectangle((cx + 8 - slip, y_ground, w - 50 - slip, y_ground + 135), fill=(48, 42, 46, 245), outline=sec, width=3)
+            # Clear fault plane vertical shear seam + opposing shear arrows
+            d.line((cx, y_ground - 12, cx, y_ground + 148), fill=acc, width=5)
+            ikit.draw_causal_arrow(d, cx - 175, y_ground + 68, cx - 32, y_ground + 68, sec, width=6, progress=1.0)
+            ikit.draw_causal_arrow(d, cx + 175, y_ground + 68, cx + 32, y_ground + 68, acc, width=6, progress=1.0)
         # Rich architectural valley skyline with stepped setbacks, illuminated facade grids,
         # rooftop spires, and curved lateral oscillation motion arcs
         towers = (
@@ -167,7 +189,7 @@ def _draw_primitive_object(
         for bi, (ox, bw, bh, spire) in enumerate(towers):
             sway = dx * (bh / 250.0) * math.cos(bi * 0.55)
             bx = cx + ox * sc
-            by = cy
+            by = cy + (24 if stage in ("force_flow", "cutaway") else 0)
             b_fill = _hex_rgba(pal["surface"], 248) if bi % 2 == 0 else (30, 44, 62, 248)
             d.polygon(
                 [(bx, by), (bx + bw * sc, by), (bx + bw * sc + sway, by - bh * sc), (bx + sway, by - bh * sc)],
@@ -187,19 +209,56 @@ def _draw_primitive_object(
             if bh >= 300 and abs(sway) > 4.0:
                 ax = (bx + bw * sc + sway + 10) if sway > 0 else (bx + sway - 28)
                 d.arc((ax, by - bh * sc + 12, ax + 22, by - bh * sc + 74), 295 if sway > 0 else 115, 65 if sway > 0 else 245, fill=sec, width=3)
+    elif p == "seismograph":
+        # Concrete borehole seismometer station & live P-wave / S-wave arrival waveform
+        y_surf = cy + 65
+        d.line((55, y_surf, w - 55, y_surf), fill=sec, width=4)
+        # Station housing & deep vertical borehole sensor shaft
+        d.rectangle((cx - 56, y_surf - 54, cx + 56, y_surf), fill=surf, outline=ink, width=3)
+        d.line((cx, y_surf, cx, y_surf + 140), fill=prim, width=6)
+        d.ellipse((cx - 16, y_surf + 128, cx + 16, y_surf + 160), fill=acc, outline=ink, width=3)
+        # Live seismograph screen above station showing distinct P-wave vs larger S-wave spike
+        d.rounded_rectangle((70, cy - 195, w - 70, cy - 25), radius=14, fill=(14, 22, 34, 245), outline=prim, width=3)
+        pts_w = []
+        n_pts = 44
+        active_n = max(6, int(n_pts * (0.25 + 0.75 * t)))
+        for wi in range(active_n):
+            wx = 92 + (w - 184) * (wi / float(n_pts - 1))
+            if wi < 12:
+                wy = cy - 110 + 3 * math.sin(wi * 1.4)
+            elif wi < 22:
+                wy = cy - 110 + 22 * math.sin(wi * 2.4)  # Fast P-wave arrival
+            else:
+                wy = cy - 110 + 54 * math.sin(wi * 1.9) * math.exp(-0.04 * (wi - 22))  # Larger S-wave
+            pts_w.append((wx, wy))
+        if len(pts_w) >= 2:
+            d.line(pts_w, fill=sec, width=4)
     elif p == "chloroplast":
-        # Universal stage-specific biological composition (distinct geometry per visual_stage!)
-        if stage == "establish":
-            # Macro sunlit leaf on botanical stem with golden photon rays arriving from sun
+        # Macro-to-micro botanical progression with stationary organelles & natural particle transport
+        if stage == "establish" and composition_type == "wide_establishing":
+            # Whole sunlit plant in soil before zooming into leaf canopy
+            d.line((70, cy + 165, w - 70, cy + 165), fill=_hex_rgba("#c8a878", 215), width=4)
+            d.line((cx, cy + 165, cx, cy - 115), fill=_hex_rgba("#88e0a4", 235), width=9)
+            for rx_off in (-95, -35, 35, 95):
+                d.line((cx, cy + 165, cx + rx_off, cy + 235), fill=_hex_rgba("#b89464", 215), width=4)
+            d.polygon([(cx, cy + 35), (cx - 165, cy - 35), (cx - 105, cy - 105), (cx, cy - 15)], fill=(40, 148, 86, 240), outline=_hex_rgba("#c2ffd8", 220))
+            d.polygon([(cx, cy - 15), (cx + 165, cy - 85), (cx + 105, cy - 155), (cx, cy - 65)], fill=(40, 148, 86, 240), outline=_hex_rgba("#c2ffd8", 220))
+            for k in range(5):
+                u = (t * 1.2 + k * 0.2) % 1.0
+                x0, y0 = cx + 185 + k * 12, cy - 275
+                x1, y1 = cx - 75 + k * 42, cy - 45
+                d.line((x0, y0, x1, y1), fill=_hex_rgba(pal["secondary"], 105), width=3)
+                d.ellipse((x0 + (x1 - x0) * u - 7, y0 + (y1 - y0) * u - 7, x0 + (x1 - x0) * u + 7, y0 + (y1 - y0) * u + 7), fill=sec)
+        elif stage == "establish":
+            # Macro sunlit leaf on botanical stem with stationary chloroplast pockets & arriving photon rays
             d.line((cx, cy + 250, cx, cy - 180), fill=_hex_rgba("#90f0b4", 220), width=7)
             for side in (-1, 1):
                 for vi in range(4):
                     vy = cy + 120 - vi * 72
                     d.line((cx, vy, cx + side * (165 - vi * 18), vy - 52), fill=_hex_rgba("#7be8a8", 175), width=4)
-            # Small embedded glowing chloroplast nodes along leaf lamina
+            # Stationary embedded chloroplast nodes along leaf lamina (no random pulsing!)
             for kx, ky in ((-90, -20), (85, 10), (-65, 85), (72, -85), (0, 35)):
-                pulse = 1.0 + 0.12 * math.sin(t * 7.0 + kx)
-                d.ellipse((cx + kx - 22 * pulse, cy + ky - 13 * pulse, cx + kx + 22 * pulse, cy + ky + 13 * pulse),
+                d.ellipse((cx + kx - 22, cy + ky - 13, cx + kx + 22, cy + ky + 13),
                           fill=(40, 152, 86, 235), outline=_hex_rgba("#c8ffdc", 220), width=2)
             for k in range(5):
                 u = (t * 1.3 + k * 0.2) % 1.0
@@ -208,14 +267,14 @@ def _draw_primitive_object(
                 d.line((x0, y0, x1, y1), fill=_hex_rgba(pal["secondary"], 110), width=3)
                 d.ellipse((x0 + (x1 - x0) * u - 7, y0 + (y1 - y0) * u - 7, x0 + (x1 - x0) * u + 7, y0 + (y1 - y0) * u + 7), fill=sec)
         elif stage == "cutaway":
-            # Leaf cross-section: upper epidermis -> palisade mesophyll columns -> spongy layer -> stomata
+            # Leaf cross-section: upper epidermis -> palisade mesophyll columns -> stationary chloroplasts -> stomata
             d.rounded_rectangle((70, cy - 220, w - 70, cy - 165), radius=10, fill=(38, 128, 76, 240), outline=_hex_rgba("#a8f5c4", 225), width=3)
             for ci in range(5):
                 px = 105 + ci * 106
                 d.rounded_rectangle((px, cy - 155, px + 88, cy + 45), radius=18, fill=(28, 96, 60, 238), outline=_hex_rgba("#7be8a8", 220), width=3)
-                # Orbiting chloroplasts inside each palisade cell
+                # Stationary chloroplasts inside each palisade cell (Principle 3: no random organelle bobbing!)
                 for ki in range(3):
-                    cy_c = cy - 118 + ki * 56 + 10 * math.sin(t * 6.0 + ci + ki)
+                    cy_c = cy - 118 + ki * 56
                     d.ellipse((px + 18, cy_c - 10, px + 70, cy_c + 10), fill=(52, 178, 98, 245), outline=_hex_rgba("#d2ffe2", 210), width=2)
             # Lower epidermis + open stoma pore drawing CO2 upward
             d.rounded_rectangle((70, cy + 125, cx - 42, cy + 172), radius=10, fill=(34, 112, 68, 240), outline=_hex_rgba("#8ce8b2", 210), width=3)
@@ -224,36 +283,36 @@ def _draw_primitive_object(
                 u = (t * 1.2 + k * 0.33) % 1.0
                 d.ellipse((cx - 8, cy + 205 - u * 130 - 8, cx + 8, cy + 205 - u * 130 + 8), fill=prim, outline=ink, width=2)
         elif stage == "micro_mechanism":
-            # Molecular Calvin cycle: CO2 + H+ converging into glowing hexagonal C6H12O6 glucose ring!
-            ring_r = 95 * sc
-            hex_pts = [(cx + ring_r * math.cos(a * math.pi / 3.0 + t * 0.4), cy + ring_r * math.sin(a * math.pi / 3.0 + t * 0.4)) for a in range(6)]
-            d.polygon(hex_pts, fill=(38, 122, 82, 180), outline=sec)
-            d.line(hex_pts + [hex_pts[0]], fill=sec, width=6)
-            for hx, hy in hex_pts:
-                d.ellipse((hx - 18, hy - 18, hx + 18, hy + 18), fill=prim, outline=ink, width=3)
-            # Incoming CO2 molecules orbiting inward
-            for k in range(4):
-                u = (t * 1.1 + k * 0.25) % 1.0
-                ang = k * math.pi / 2.0 + 0.4
-                r_in = 235 * (1.0 - 0.55 * u)
-                mx, my = cx + r_in * math.cos(ang), cy + r_in * math.sin(ang)
-                d.ellipse((mx - 12, my - 12, mx + 12, my + 12), fill=acc if k % 2 else sec, outline=ink, width=2)
+            # Scientifically accurate multi-step Calvin Cycle (Carbon Fixation -> Reduction -> Regeneration -> Sugars)
+            cyc_r = 128 * sc
+            d.ellipse((cx - cyc_r, cy - cyc_r, cx + cyc_r, cy + cyc_r), outline=_hex_rgba("#8ef5b8", 200), width=5)
+            # Three distinct enzymatic stages around the cycle (never a single-step CO2->glucose jump!)
+            stage_angles = (-math.pi / 2.0, math.pi / 6.0, 5.0 * math.pi / 6.0)
+            for si, ang in enumerate(stage_angles):
+                sx = cx + cyc_r * math.cos(ang)
+                sy = cy + cyc_r * math.sin(ang)
+                col_s = sec if si == 0 else (prim if si == 1 else acc)
+                d.ellipse((sx - 34, sy - 34, sx + 34, sy + 34), fill=(26, 86, 58, 245), outline=col_s, width=4)
+            # Electron/ATP carrier pulse progressing sequentially around the 3-step cycle
+            u_ang = -math.pi / 2.0 + t * 2.0 * math.pi
+            px_c = cx + cyc_r * math.cos(u_ang)
+            py_c = cy + cyc_r * math.sin(u_ang)
+            d.ellipse((px_c - 12, py_c - 12, px_c + 12, py_c + 12), fill=sec, outline=ink, width=2)
+            # Outgoing carbohydrate synthesis product exiting lower right
+            ikit.draw_causal_arrow(d, cx + 92, cy + 78, cx + 215, cy + 148, sec, width=5, progress=min(1.0, 0.25 + 0.75 * t))
         elif stage == "synthesis":
-            # Whole-system closed botanical energy loop: Sun -> Leaf -> Roots -> Glucose output
+            # Whole-system closed botanical energy loop: Sun -> Leaf -> Roots -> Carbohydrate distribution
             d.line((cx, cy + 215, cx, cy - 85), fill=_hex_rgba("#88e0a4", 230), width=10)
-            # Root network below soil line
             d.line((80, cy + 135, w - 80, cy + 135), fill=_hex_rgba("#c8a878", 210), width=4)
             for rx_off in (-110, -45, 45, 110):
                 d.line((cx, cy + 135, cx + rx_off, cy + 225), fill=_hex_rgba("#b89464", 220), width=4)
-            # Twin stylized leaves on stem
             d.polygon([(cx, cy + 15), (cx - 175, cy - 55), (cx - 115, cy - 125), (cx, cy - 35)], fill=(42, 152, 88, 240), outline=_hex_rgba("#c2ffd8", 220))
             d.polygon([(cx, cy - 25), (cx + 175, cy - 95), (cx + 115, cy - 165), (cx, cy - 75)], fill=(42, 152, 88, 240), outline=_hex_rgba("#c2ffd8", 220))
-            # Rising water droplets in stem + outgoing O2/glucose rings
             for k in range(4):
                 u = (t * 1.2 + k * 0.25) % 1.0
                 d.ellipse((cx - 7, cy + 200 - u * 230 - 7, cx + 7, cy + 200 - u * 230 + 7), fill=prim, outline=ink, width=2)
         else:
-            # zoom_detail / force_flow: Asymmetric close-up chloroplast double membrane + thylakoid grana + photon splitting
+            # zoom_detail / force_flow: Chloroplast double membrane + thylakoid grana + light absorption & water splitting
             rx, ry = 240 * sc, 148 * sc
             d.ellipse((cx - rx - 10, cy - ry - 10, cx + rx + 10, cy + ry + 10), fill=(24, 82, 52, 235), outline=_hex_rgba("#7be8a8", 240), width=4)
             d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(32, 112, 70, 245), outline=_hex_rgba("#b2ffd0", 210), width=2)
@@ -275,27 +334,47 @@ def _draw_primitive_object(
                 oy = cy + 75 - u * 185
                 d.ellipse((ox - 9, oy - 9, ox + 9, oy + 9), fill=prim if k % 2 == 0 else acc, outline=ink, width=2)
     elif p == "bridge":
-        # Universal stage-specific structural engineering composition (distinct geometry per visual_stage!)
-        if stage == "zoom_detail":
-            # Dramatic close-up of ONE steel suspension tower saddle, massive curved cable, and vertical hangers
+        # Universal stage + composition-specific structural engineering progression (100% stationary structures!)
+        if stage == "zoom_detail" and composition_type == "macro_detail":
+            # Macro cross-section of main suspension cable bundled from thousands of steel wires
+            r_cab = 148 * sc
+            d.ellipse((cx - r_cab, cy - r_cab, cx + r_cab, cy + r_cab), fill=surf, outline=sec, width=8)
+            for ring_r, cnt in ((38, 6), (78, 12), (116, 18)):
+                for wi in range(cnt):
+                    ang = wi * (2.0 * math.pi / cnt)
+                    wx, wy = cx + ring_r * sc * math.cos(ang), cy + ring_r * sc * math.sin(ang)
+                    d.ellipse((wx - 11, wy - 11, wx + 11, wy + 11), fill=prim, outline=ink, width=2)
+            d.ellipse((cx - 12, cy - 12, cx + 12, cy + 12), fill=sec, outline=ink, width=2)
+            ikit.draw_causal_arrow(d, cx - 220, cy, cx - r_cab - 12, cy, acc, width=6, progress=min(1.0, 0.3 + 0.7 * t))
+            ikit.draw_causal_arrow(d, cx + 220, cy, cx + r_cab + 12, cy, acc, width=6, progress=min(1.0, 0.3 + 0.7 * t))
+        elif stage == "zoom_detail":
+            # Close-up of ONE stationary steel suspension tower saddle, curved cable, and vertical hangers
             tx = cx - 45
             d.rectangle((tx - 38, cy - 210, tx + 38, cy + 235), fill=surf, outline=prim, width=4)
             for by_br in range(int(cy - 180), int(cy + 200), 54):
                 d.line((tx - 34, by_br, tx + 34, by_br + 44), fill=prim, width=3)
                 d.line((tx + 34, by_br, tx - 34, by_br + 44), fill=prim, width=3)
-            # Tower saddle block & thick sweeping cable
             d.rounded_rectangle((tx - 52, cy - 228, tx + 52, cy - 192), radius=10, fill=sec, outline=ink, width=3)
             pts_c = [(x, cy - 210 + 0.0022 * ((x - tx) ** 2)) for x in range(40, w - 40, 18)]
             d.line(pts_c, fill=sec, width=12)
             for px, py in pts_c[2:-2:3]:
                 d.line((px, py, px, cy + 165), fill=ink, width=4)
             d.rectangle((40, cy + 165, w - 40, cy + 200), fill=prim, outline=ink, width=3)
-            # Animated tensile pulses pulling outward along cable saddle
             for k in range(3):
                 u = (t * 1.2 + k * 0.33) % 1.0
                 px_r = tx + u * 260
                 py_r = cy - 210 + 0.0022 * ((px_r - tx) ** 2)
                 d.ellipse((px_r - 9, py_r - 9, px_r + 9, py_r + 9), fill=acc, outline=ink, width=2)
+        elif stage == "force_flow" and composition_type == "side_view":
+            # Side-view detail of vertical suspender cables pulling roadway deck load straight up to main cable
+            y_deck = cy + 135
+            d.rectangle((55, y_deck, w - 55, y_deck + 34), fill=prim, outline=ink, width=3)
+            pts_top = [(x, cy - 155 + 0.0007 * ((x - cx) ** 2)) for x in range(55, w - 54, 24)]
+            d.line(pts_top, fill=sec, width=11)
+            for hx, hy in pts_top[2:-2:3]:
+                d.line((hx, hy, hx, y_deck), fill=ink, width=4)
+                # Upward tension arrow along each suspender hanger
+                ikit.draw_causal_arrow(d, hx, y_deck - 18, hx, hy + 24, acc, width=5, progress=min(1.0, 0.2 + 0.8 * t))
         elif stage == "cutaway":
             # Subsurface bedrock concrete anchorage block + steel tension cable anchors + deep pier compression
             d.line((40, cy - 35, w - 40, cy - 35), fill=sec, width=5)
@@ -447,8 +526,10 @@ def render_scene_graph(
     ikit.draw_soft_shadow(im, (width * 0.16, height * 0.62, width * 0.84, height * 0.70), radius=18, alpha=95)
     d = ImageDraw.Draw(im, "RGBA")
 
-    # Stage-specific framing scale & focus so consecutive shots evolve visually
+    # Stage + composition-specific framing scale so consecutive shots evolve visually
+    comp_type = str(getattr(scene_graph, "composition_type", "wide_establishing") or "wide_establishing")
     stage_scale = {"establish": 0.94, "zoom_detail": 1.12, "cutaway": 1.04, "force_flow": 1.02, "micro_mechanism": 1.16, "synthesis": 0.96}.get(stage, 1.0)
+    comp_scale = {"wide_establishing": 0.95, "environmental_perspective": 0.98, "medium_subject": 1.06, "macro_detail": 1.14, "structural_detail": 1.10, "cross_sectional_cutaway": 1.05, "side_view": 1.02, "tracking_shot": 1.04, "overhead_view": 0.96, "conceptual_diagram": 1.02, "full_scene_synthesis": 0.94}.get(comp_type, 1.0)
     parent_offsets: dict[str, tuple[float, float]] = {}
     for obj in sorted(scene_graph.objects, key=lambda o: o.layer):
         cdx, cdy, csc = _camera_offset(
@@ -458,7 +539,7 @@ def render_scene_graph(
             scene_graph.camera.intensity,
             scene_graph.camera.parallax_strength,
         )
-        off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc * stage_scale, parent_offsets, stage=stage)
+        off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc * stage_scale * comp_scale, parent_offsets, stage=stage, composition_type=comp_type)
         parent_offsets[obj.id] = off
 
     # Causal force/energy flow indicator overlay on force_flow stages
