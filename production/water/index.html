@@ -1,0 +1,1005 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TerraMind · Screening room</title>
+<link rel="stylesheet" href="static/studio_evolution.css">
+<style>
+:root{
+  --bg:#0b1117;
+  --surface:#121a23;
+  --surface-2:#17222d;
+  --surface-3:#0e161e;
+  --border:#243342;
+  --border-soft:#1c2936;
+  --text:#edf2f7;
+  --text-2:#b6c6d6;
+  --muted:#8096ab;
+  --teal:#5eead4;
+  --teal-dim:rgba(94,234,212,.12);
+  --gold:#fbbf24;
+  --gold-dim:rgba(251,191,36,.12);
+  --green:#4ade80;
+  --green-dim:rgba(74,222,128,.12);
+  --red:#f87171;
+  --red-dim:rgba(248,113,113,.13);
+  --radius:12px;
+  --radius-sm:8px;
+  --shadow:0 8px 28px rgba(0,0,0,.32);
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--text);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--teal);text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* Top studio bar */
+header.topbar{
+  position:sticky;top:0;z-index:20;
+  background:rgba(11,17,23,.9);
+  backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--border-soft);
+}
+.topbar-inner{
+  max-width:1360px;margin:0 auto;padding:14px 28px;
+  display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
+}
+.brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:2.4px;font-size:13px;color:var(--text)}
+.brand-dot{width:9px;height:9px;border-radius:50%;background:var(--teal);box-shadow:0 0 12px rgba(94,234,212,.6)}
+.brand-sub{color:var(--muted);font-weight:500;letter-spacing:1.4px}
+#provline{
+  font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
+  color:var(--text-2);background:var(--surface);border:1px solid var(--border);
+  padding:6px 12px;border-radius:999px;
+}
+
+main{max-width:1360px;margin:0 auto;padding:26px 28px 48px}
+footer{
+  max-width:1360px;margin:0 auto;padding:20px 28px 36px;
+  border-top:1px solid var(--border-soft);color:var(--muted);font-size:12.5px;
+  display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+}
+
+/* Typography */
+.eyebrow{display:block;color:var(--teal);font:600 11px/1.2 ui-monospace,monospace;letter-spacing:2px;text-transform:uppercase;margin-bottom:6px}
+h1{font:700 clamp(24px,3vw,34px)/1.15 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;letter-spacing:-.02em;margin:0 0 8px}
+h2{color:var(--text-2);font:600 12.5px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,system-ui,sans-serif;letter-spacing:1.5px;text-transform:uppercase;margin:0 0 12px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+h3{color:var(--text);font:600 13.5px/1.35 system-ui,sans-serif;margin:16px 0 8px}
+small{color:var(--muted);font:12px ui-monospace,monospace}
+p{margin:0 0 10px}
+.muted{color:var(--muted);font-size:13px}
+.detail{color:var(--text-2);font-size:12.5px;line-height:1.45}
+
+/* Cards & surfaces */
+.card{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:20px;
+  margin-bottom:18px;
+  box-shadow:var(--shadow);
+}
+.composer{
+  background:linear-gradient(180deg,#15202b 0%,var(--surface) 100%);
+  border-color:#2a3c4e;
+  padding:24px 26px;
+  margin-bottom:24px;
+}
+.composer-lead{color:var(--text-2);font-size:14px;max-width:78ch;margin-bottom:16px}
+
+/* Inputs & buttons */
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1}
+input[type=text],select,textarea{
+  background:var(--surface-3);color:var(--text);
+  border:1px solid var(--border);border-radius:var(--radius-sm);
+  padding:11px 14px;font:14.5px system-ui,sans-serif;width:100%;
+  transition:border-color .15s,box-shadow .15s;
+}
+input[type=text]:focus,select:focus,textarea:focus{
+  outline:none;border-color:var(--teal);box-shadow:0 0 0 3px rgba(94,234,212,.14);
+}
+textarea{font:13.5px/1.5 system-ui,sans-serif;resize:vertical;min-height:68px}
+label.chk{display:flex;gap:8px;align-items:center;color:var(--text-2);font-size:13.5px;cursor:pointer;user-select:none}
+label.chk input{accent-color:var(--teal);width:15px;height:15px}
+
+button{
+  background:var(--gold);color:#14120b;border:0;
+  padding:11px 20px;font:600 14px system-ui,sans-serif;
+  border-radius:var(--radius-sm);cursor:pointer;
+  transition:transform .08s,filter .15s,background .15s;
+}
+button:hover:not(:disabled){filter:brightness(1.06)}
+button:active:not(:disabled){transform:translateY(1px)}
+button:disabled{opacity:.42;cursor:not-allowed}
+button.ghost,a.ghost{
+  background:var(--surface-2);color:var(--text-2);
+  border:1px solid var(--border);font:500 13px system-ui,sans-serif;
+  padding:8px 13px;border-radius:var(--radius-sm);display:inline-flex;align-items:center;gap:6px;
+}
+button.ghost:hover:not(:disabled),a.ghost:hover{border-color:var(--teal);color:var(--teal);text-decoration:none}
+button.ghost.active{background:var(--teal-dim);border-color:var(--teal);color:var(--teal);font-weight:600}
+button.ok{background:var(--green-dim);color:var(--green);border:1px solid rgba(74,222,128,.45);padding:9px 14px;font-size:13px}
+button.ok:hover:not(:disabled){background:rgba(74,222,128,.22)}
+button.reject{background:var(--red-dim);color:var(--red);border:1px solid rgba(248,113,113,.45);padding:9px 14px;font-size:13px}
+button.reject:hover:not(:disabled){background:rgba(248,113,113,.22)}
+
+#pillarhint{font:12px ui-monospace,monospace;color:var(--teal);margin-top:8px;min-height:18px}
+.options-bar{
+  margin-top:12px;padding-top:12px;border-top:1px solid var(--border-soft);
+  display:flex;gap:12px;flex-wrap:wrap;align-items:center;
+}
+.options-bar select{max-width:260px;font-size:13.5px;padding:8px 12px}
+
+/* Studio workspace layout */
+.workspace{display:grid;grid-template-columns:minmax(330px,420px) minmax(0,1fr);gap:24px;align-items:start}
+@media(max-width:980px){.workspace{grid-template-columns:1fr}}
+
+/* Screening stage: video + summary side by side when space permits */
+.stage-top{display:grid;grid-template-columns:minmax(250px,330px) minmax(0,1fr);gap:22px;align-items:start}
+@media(max-width:1180px){.stage-top{grid-template-columns:1fr}}
+.cinema-frame{
+  background:radial-gradient(circle at 50% 20%,#162432 0%,#090e14 85%);
+  border:1px solid var(--border);border-radius:14px;padding:14px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  min-height:240px;
+}
+video{
+  width:100%;max-width:300px;aspect-ratio:9/16;object-fit:contain;
+  background:#05080c;border-radius:10px;
+  box-shadow:0 14px 36px rgba(0,0,0,.55);
+}
+
+/* Status chips */
+.chip{
+  display:inline-flex;align-items:center;
+  font:600 11px/1.1 ui-monospace,SFMono-Regular,monospace;
+  padding:4px 8px;border-radius:999px;
+  border:1px solid var(--border);color:var(--text-2);background:var(--surface-3);
+  white-space:nowrap;letter-spacing:.3px;
+}
+.chip.RUNNING{color:var(--gold);border-color:rgba(251,191,36,.5);background:var(--gold-dim);animation:pulse 1.2s infinite}
+.chip.PASSED,.chip.PASS,.chip.APPROVED,.chip.VERIFIED,.chip.PUBLICATION_APPROVED,.chip.CREATIVE_REVIEW_APPROVED,.chip.LIVE{
+  color:var(--green);border-color:rgba(74,222,128,.45);background:var(--green-dim);
+}
+.chip.FAILED,.chip.FAIL,.chip.REJECTED,.chip.QUALITY_REJECTED,.chip.PUBLICATION_REJECTED,.chip.CREATIVE_REVIEW_REJECTED,.chip.BLOCKED_CREATIVE_QA_FAILED{
+  color:var(--red);border-color:rgba(248,113,113,.45);background:var(--red-dim);
+}
+.chip.PENDING,.chip.NOT_RUN,.chip.PENDING_HUMAN_REVIEW,.chip.DEMO{
+  color:var(--gold);border-color:rgba(251,191,36,.45);background:var(--gold-dim);
+}
+.chip.SKIPPED,.chip.MANUAL{
+  color:var(--teal);border-color:rgba(94,234,212,.45);background:var(--teal-dim);
+}
+.mode-toggle{display:inline-flex;gap:6px;background:var(--surface-3);border:1px solid var(--border);border-radius:var(--radius-sm);padding:4px;margin-bottom:14px}
+.mode-toggle button{background:transparent;color:var(--text-2);padding:7px 14px;font:600 13px system-ui,sans-serif;border-radius:6px;border:1px solid transparent}
+.mode-toggle button.active{background:var(--teal-dim);color:var(--teal);border-color:rgba(94,234,212,.45)}
+.manual-box{margin-top:12px;padding:14px 16px;background:var(--surface-3);border:1px solid var(--border);border-radius:10px}
+.manual-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.manual-head label{font:600 13.5px system-ui,sans-serif;color:var(--text)}
+.manual-box textarea{min-height:175px;font:14px/1.6 system-ui,sans-serif;background:#0a1016}
+.manual-metrics{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:8px;font:12.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text-2)}
+.manual-warn{margin-top:8px;padding:9px 12px;border-radius:8px;font-size:13px;border:1px solid rgba(251,191,36,.45);background:rgba(56,43,14,.42);color:#fde68a}
+.manual-warn.over{border-color:rgba(248,113,113,.55);background:#2a1417;color:#fecaca}
+@keyframes pulse{50%{opacity:.5}}
+
+/* Stages & Episode Library */
+.stage{
+  display:grid;grid-template-columns:auto 1fr auto;gap:10px;
+  padding:10px 6px;border-bottom:1px solid var(--border-soft);
+  font-size:13.5px;align-items:start;
+}
+.stage:last-child{border-bottom:0}
+.ep-item{
+  display:grid;grid-template-columns:1fr auto;gap:8px;
+  padding:12px;margin-bottom:8px;border-radius:10px;
+  background:var(--surface-3);border:1px solid var(--border-soft);
+  transition:border-color .15s,background .15s;
+}
+.ep-item:hover{border-color:#344b60;background:#141e28}
+.ep-item.selected{border-color:var(--teal);background:#12222c}
+.ep-title{font-weight:600;color:var(--text);font-size:14px;display:inline-block;margin-bottom:4px}
+.ep-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px}
+
+/* Banners & Alerts */
+.err{border:1px solid rgba(248,113,113,.55);background:#2a1417;color:#fecaca;padding:14px;border-radius:10px;white-space:pre-wrap;font-size:13.5px;margin-bottom:14px}
+.banner{border:1px solid var(--border);background:var(--surface-3);border-radius:10px;padding:13px 15px;margin-bottom:12px;font-size:13.5px}
+.banner.PASS,.banner.PASSED{border-color:rgba(74,222,128,.45);background:rgba(20,56,34,.45)}
+.banner.FAIL,.banner.FAILED{border-color:rgba(248,113,113,.45);background:rgba(66,22,26,.55)}
+.banner.NOT_RUN,.banner.PENDING,.banner.PENDING_HUMAN_REVIEW{border-color:rgba(251,191,36,.45);background:rgba(56,43,14,.42)}
+
+/* Key-value grids & progressive disclosure */
+.kv{display:grid;grid-template-columns:138px 1fr;gap:6px 14px;font-size:13px;line-height:1.45}
+.kv b{color:var(--muted);font-weight:500}
+.rec{display:grid;grid-template-columns:120px 1fr;gap:5px 12px;margin:8px 0 0;font:12px/1.45 ui-monospace,monospace}
+.rec b{color:var(--muted);font-weight:500}
+.why{margin:8px 0 0;padding-left:18px;font-size:12.5px}
+.why li{margin:2px 0;color:var(--gold)}
+
+details.section{
+  border:1px solid var(--border-soft);background:var(--surface-3);
+  border-radius:10px;margin-top:12px;overflow:hidden;
+}
+details.section summary{
+  list-style:none;cursor:pointer;padding:12px 15px;
+  font-weight:600;font-size:13.5px;color:var(--text);
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  user-select:none;background:rgba(255,255,255,.015);
+}
+details.section summary::-webkit-details-marker{display:none}
+details.section summary::after{content:"▸";color:var(--muted);transition:transform .15s}
+details.section[open] summary::after{transform:rotate(90deg);color:var(--teal)}
+details.section .sec-body{padding:12px 15px 15px;border-top:1px solid var(--border-soft)}
+
+/* Tables & inspector */
+table.sb,table.dim{width:100%;border-collapse:collapse;font-size:13px}
+table.sb td,table.sb th,table.dim td,table.dim th{border-bottom:1px solid var(--border-soft);padding:8px 8px;text-align:left;vertical-align:top}
+table.sb th,table.dim th{color:var(--muted);font-size:11px;letter-spacing:1px;text-transform:uppercase;font-weight:600}
+table.dim code{font:12px ui-monospace,monospace;color:var(--text-2)}
+
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
+pre.insp{
+  background:var(--surface-3);border:1px solid var(--border);
+  padding:14px;border-radius:10px;white-space:pre-wrap;
+  max-height:420px;overflow:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,monospace;color:#d6e4f0;
+}
+
+.assets-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px;margin-top:8px}
+.asset-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px;text-align:center;font-size:11.5px}
+.asset-card img{width:100%;height:auto;border-radius:5px;display:block;margin-bottom:5px}
+
+.gate{border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:15px;margin-top:12px}
+.hist{font:12px/1.45 ui-monospace,monospace;color:var(--text-2);border-top:1px solid var(--border-soft);padding:8px 0}
+.fixture-card{margin-top:26px;background:var(--surface);border-style:dashed}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <span>TERRAMIND</span>
+      <span class="brand-sub">/ SCREENING ROOM</span>
+    </div>
+    <span id="provline">loading provider status…</span>
+  </div>
+</header>
+
+<main>
+  <!-- New Episode Composer -->
+  <section class="card composer">
+    <span class="eyebrow">Universal 2D Motion Studio</span>
+    <h1>Produce a new episode</h1>
+    <p class="composer-lead">Enter any science, history, technology, psychology, or natural phenomenon topic.
+      TerraMind researches and fact-checks it, writes a grounded script and scene-by-scene motion storyboard,
+      synthesizes narration, renders a clean 720×1280 · 24 fps 2D explainer master, and verifies it against
+      <b>technical QA</b> and the <b>TerraMind V2.1 creative gate</b>.
+      Nothing is published anywhere — preview and human approval only.</p>
+
+    <div class="mode-toggle" role="tablist" aria-label="Script production mode">
+      <button type="button" id="mode-ai" class="active" role="tab" aria-selected="true">AI Script Mode</button>
+      <button type="button" id="mode-manual" role="tab" aria-selected="false">Manual Script Mode</button>
+    </div>
+
+    <div class="row">
+      <input id="topic" type="text" maxlength="200" placeholder="e.g. How Do Semiconductors Control Electricity? or Why Do We Dream?">
+      <button id="go" style="flex:0 0 auto">Start production</button>
+    </div>
+    <div id="pillarhint"></div>
+
+    <div id="manual-panel" class="manual-box" hidden>
+      <div class="manual-head">
+        <label for="manual-script">Manual Script Input</label>
+        <span class="chip MANUAL">Scriptwriter &amp; editorial fact-check skipped · Technical QA &amp; ≤90s enforced</span>
+      </div>
+      <textarea id="manual-script" rows="8" placeholder="Paste or type your final narration script here (target 205–240 words for ~75–85s, strict 90-second maximum). TerraMind will keep your exact wording verbatim and hand it directly to Creative Director, Voice Director, Pocket TTS, Water 4.0 renderer, and Technical/Creative QA."></textarea>
+      <div class="manual-metrics">
+        <span id="manual-stats">0 words · est. 0.0s / 90.0s max (target 75–85s)</span>
+        <span class="muted">Verbatim lock — text is never rewritten automatically</span>
+      </div>
+      <div id="manual-warn" class="manual-warn" hidden></div>
+    </div>
+
+    <div class="options-bar">
+      <select id="pillar" aria-label="Content pillar">
+        <option value="auto">Pillar: auto-classify from topic</option>
+      </select>
+      <select id="backend" aria-label="Voice backend">
+        <option value="pocket_tts">Voice: Pocket TTS (automatic)</option>
+        <option value="file">Voice: takes folder (pre-generated)</option>
+      </select>
+      <label class="chk"><input id="demo" type="checkbox"> Offline demo agents (no LLM calls)</label>
+      <input id="takesdir" type="text" placeholder="takes folder path (only for 'takes folder' mode)" style="display:none;max-width:340px">
+    </div>
+  </section>
+
+  <!-- Main Workspace -->
+  <div class="workspace">
+    <!-- Left Rail: Pipeline Progress & Episode Library -->
+    <aside>
+      <h2><span>Pipeline stages</span><small id="jobid"></small></h2>
+      <div class="card" id="stages"><p class="muted">Select an episode below or start a new production.</p></div>
+      <div id="errbox"></div>
+
+      <h2><span>Episode library</span></h2>
+      <div class="card" id="history"><p class="muted">none yet</p></div>
+    </aside>
+
+    <!-- Right Stage: Screening Player, Review & Artifacts -->
+    <section>
+      <h2><span>Screening preview</span></h2>
+      <div class="card">
+        <div class="stage-top">
+          <div class="cinema-frame">
+            <video id="v" controls playsinline hidden></video>
+            <p class="muted" id="vmsg" style="text-align:center;margin:0">Select a verified episode to watch the 9:16 master.</p>
+          </div>
+          <div id="qacard">
+            <p class="muted">Technical specifications, audio loudness, and download link appear here once an episode is selected.</p>
+          </div>
+        </div>
+      </div>
+
+      <h2><span>Editorial review &amp; approval</span></h2>
+      <div class="card" id="review">
+        <p class="muted">Select an episode from the library to review its quality gates, storytelling choreography, narration takes, sources, and human approval status. All decisions are persisted directly in the job directory.</p>
+      </div>
+
+      <h2><span>Raw artifact inspector</span></h2>
+      <div class="card">
+        <div class="tabs" id="tabs">
+          <button class="ghost" data-a="script">Script</button>
+          <button class="ghost" data-a="storyboard">Storyboard</button>
+          <button class="ghost" data-a="research">Research</button>
+          <button class="ghost" data-a="fact_check">Fact check</button>
+          <button class="ghost" data-a="episode">Episode</button>
+          <button class="ghost" data-a="production_report">QA report</button>
+          <button class="ghost" data-a="technical_qa">Technical QA</button>
+          <button class="ghost" data-a="creative">Creative QA</button>
+          <button class="ghost" data-a="asset_manifest">Assets</button>
+        </div>
+        <div id="insp"><pre class="insp">Select an episode and choose an artifact tab.</pre></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Water v1.0.0 Reference Fixture -->
+  <section class="card fixture-card">
+    <span class="eyebrow">Reference Fixture · Water v1.0.0 Acceptance Master</span>
+    <div class="row" style="justify-content:space-between">
+      <div>
+        <h3 style="margin:0 0 4px;font-size:18px">Where did the puddle go?</h3>
+        <p class="muted" style="margin:0">Render the bundled five-scene editorial fixture with its approved English voice takes (no model credentials needed).</p>
+      </div>
+      <div style="flex:0 0 auto;display:flex;gap:10px;align-items:center">
+        <button id="b" class="ghost">Produce episode</button>
+        <a id="q" hidden href="/qa.json" class="ghost">Inspect render evidence ↗</a>
+      </div>
+    </div>
+    <p id="s" role="status" class="muted" style="margin-top:10px"></p>
+    <video id="fv" controls playsinline hidden style="margin-top:10px;max-width:260px"></video>
+  </section>
+</main>
+
+<footer>
+  <span>TerraMind screening room · local trusted use only · no publishing or upload endpoints · technical QA does not replace editorial review.</span>
+</footer>
+
+<script>
+let current=null, timer=null, pillars=[], clsTimer=null, reviewJob=null, scriptMode='ai', estTimer=null, manualOverLimit=false;
+const esc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+/* localStorage may be unavailable (sandboxed iframe / private mode) — the
+   reviewer name is a convenience, never a requirement. */
+const storeGet = k => { try { return localStorage.getItem(k)||''; } catch(e){ return ''; } };
+const storeSet = (k,v) => { try { localStorage.setItem(k,v); } catch(e){} };
+/* The validator writes each dimension's `criteria` as ONE sentence (string);
+   never assume an array, or the whole panel throws and renders blank. */
+const crit = c => Array.isArray(c) ? c.join(' · ') : String(c??'');
+
+/* ---------- provider status + pillar routing ---------- */
+async function loadProviders(){
+  try{
+    const p=await(await fetch('api/providers')).json();
+    const active = p.active_provider || p.primary || p.provider;
+    let llm;
+    if(active==='gemini') llm = p.gemini_configured ? `Gemini ${p.gemini_model} (active)` : `Gemini selected (GEMINI_API_KEY missing)`;
+    else if(active==='deploy') llm = p.deploy_configured ? `DeepSeek ${p.deploy_model} (deploy active)` : `DeepSeek Deploy selected (DEPLOY_API_KEY missing)`;
+    else if(active==='ollama') llm = `Ollama ${p.ollama_model} (local active)`;
+    else llm = `${active} (allow_fallback=${p.allow_fallback})`;
+    document.getElementById('provline').textContent =
+      `LLM: ${llm} · TTS: ${p.pocket_tts_installed?'pocket-tts ready':'pocket-tts NOT installed'} · ffmpeg: ${p.ffmpeg_installed?'ok':'MISSING'} · gate: ${p.creative_standard||'?'}`;
+  }catch(e){document.getElementById('provline').textContent='provider status unavailable';}
+}
+
+async function loadPillars(){
+  try{
+    const d=await(await fetch('api/pillars')).json();
+    pillars=d.pillars||[];
+    document.getElementById('pillar').innerHTML =
+      '<option value="auto">Pillar: auto-classify from topic</option>'
+      + pillars.map(p=>`<option value="${p}">${p}</option>`).join('');
+  }catch(e){}
+}
+
+async function classifyTopic(){
+  const hint=document.getElementById('pillarhint');
+  const topic=document.getElementById('topic').value.trim();
+  if(!topic||document.getElementById('pillar').value!=='auto'){hint.textContent='';return;}
+  try{
+    const r=await fetch('api/classify',{method:'POST',headers:{'Content-Type':'application/json'},
+                                        body:JSON.stringify({topic})});
+    if(!r.ok){hint.textContent='';return;}
+    const d=await r.json();
+    hint.innerHTML=`Auto-routed → <b>${esc(d.pillar)}</b> · ${esc(d.series_label)} · ${esc(d.footer_domain)}`;
+  }catch(e){hint.textContent='';}
+}
+
+/* ---------- stages ---------- */
+function renderStages(job){
+  const box=document.getElementById('stages');
+  document.getElementById('jobid').textContent=job.job_id||'';
+  box.innerHTML=job.stages.map(st=>`
+    <div class="stage">
+      <span class="chip ${st.state}">${st.state}</span>
+      <span>${esc(st.label)}<div class="detail">${esc(st.detail||'')}</div></span>
+      <span class="muted">${st.seconds!=null?st.seconds+'s':''}</span>
+    </div>`).join('')
+    +`<div class="muted" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-soft)">mode — llm: ${esc(job.mode?.llm||'?')} · voice: ${esc(job.mode?.tts||'?')}${job.mode?.takes_dir?` (${esc(job.mode.takes_dir)})`:''}</div>`;
+  const eb=document.getElementById('errbox');
+  if(job.status==='FAILED'&&job.error){
+    const issues=(job.error.issues||[]).map(i=>typeof i==='string'?i:
+      `${i.dimension}: ${(i.reasons||[]).join(' / ')}`).join('\n- ');
+    const outcome = job.summary?.outcome_class || job.outcome_class || 'FAILED';
+    const canResume = job.summary?.resumable !== false;
+    eb.innerHTML=`<h2 style="color:var(--red)">Failure (${esc(outcome)}) — stage “${esc(job.error.stage)}”</h2>
+      <div class="err"><b>${esc(job.error.type)}</b>: ${esc(job.error.message)}
+      ${issues?'\n\nValidator issues:\n- '+esc(issues):''}</div>
+      ${canResume?`<div style="margin-bottom:14px"><button id="resume-btn" class="ghost">Resume job from last passed stage ↻</button></div>`:''}`;
+    const rbtn=document.getElementById('resume-btn');
+    if(rbtn){
+      rbtn.onclick=async()=>{
+        rbtn.disabled=true;
+        const rr=await fetch(`api/episodes/${encodeURIComponent(job.job_id)}/resume`,{method:'POST'});
+        if(rr.ok){startTracking(job.job_id);}else{const bd=await rr.json().catch(()=>({}));alert(bd.error||('HTTP '+rr.status));rbtn.disabled=false;}
+      };
+    }
+  } else eb.innerHTML='';
+}
+
+/* ---------- creative QA dimension table ---------- */
+/* The validator's own order; the JSON route sorts keys alphabetically, and a
+   reviewer should always read the eight dimensions in the same sequence. */
+const DIM_ORDER=['hook','continuity','camera','depth','kinetic_typography',
+                 'narration_synchronization','informational_motion','art_direction'];
+function dimTable(dims){
+  if(!dims||!dims.length)return '<p class="muted">No dimension report.</p>';
+  const rank=d=>{const i=DIM_ORDER.indexOf(d.dimension);return i<0?DIM_ORDER.length:i;};
+  dims=dims.slice().sort((a,b)=>rank(a)-rank(b));
+  return `<table class="dim"><tr><th>dimension</th><th>gate</th><th>measured evidence</th></tr>`+
+    dims.map(d=>`<tr>
+      <td><b>${esc(d.dimension)}</b><div class="muted">${esc(crit(d.criteria))}</div></td>
+      <td><span class="chip ${d.status}">${esc(d.status)}</span></td>
+      <td>${(d.evidence||[]).map(e=>`<div>${esc(e)}</div>`).join('')}
+          <div class="muted">from ${esc((d.measured_from||[]).join(', '))}</div></td>
+    </tr>`).join('')+`</table>`;
+}
+
+async function showArtifact(name, jobId){
+  const out=document.getElementById('insp');
+  if(name==='creative'){
+    try{
+      const r=await fetch(`api/episodes/${encodeURIComponent(jobId)}/creative-qa`);
+      const d=await r.json();
+      if(!r.ok){out.innerHTML=`<pre class="insp">${esc(d.error||('HTTP '+r.status))}\n\n${esc(d.hint||'')}</pre>`;return;}
+      out.innerHTML=`<div class="banner ${d.status}"><b>${esc(d.standard)}</b> · ${esc(d.status)} ·
+        ${d.dimensions_passed}/${d.dimensions_total} dimensions · llm_used: ${d.llm_used} ·
+        frames sampled: ${d.frames_sampled}</div>`+dimTable(d.dimensions?Object.values(d.dimensions):null)
+        +`<pre class="insp">thresholds ${esc(JSON.stringify(d.thresholds,null,1))}</pre>`;
+    }catch(e){out.innerHTML=`<pre class="insp">fetch failed: ${esc(e)}</pre>`;}
+    return;
+  }
+  try{
+    const r=await fetch(`api/episodes/${encodeURIComponent(jobId)}/artifact/${name}`);
+    if(!r.ok){out.innerHTML=`<pre class="insp">Not available yet (${r.status}). Artifacts appear as stages complete.</pre>`;return;}
+    if(name==='script'){
+      const sc=await r.json();
+      out.innerHTML=`<pre class="insp"><b>${esc(sc.title||'')}</b>  · source: ${esc(sc.script_source||'ai')} · editorial: ${esc(sc.editorial_review_status||'completed')} · ${sc.measured_word_count??sc.word_count??'?'} words · est. ${sc.estimated_duration_seconds??sc.estimated_duration??'?'}s\n\n${esc(sc.narration||'')}</pre>`;
+    }else if(name==='storyboard'){
+      const sb=await r.json();
+      out.innerHTML=`<table class="sb"><tr><th>#</th><th>dur</th><th>narration (verbatim)</th><th>visual</th></tr>`+
+        sb.scenes.map(s=>`<tr><td>${s.scene_number}</td><td>${s.duration_seconds}s</td><td>${esc(s.narration_segment||'')}</td><td>${esc(s.visual_description||'')}</td></tr>`).join('')+`</table>`;
+    }else{
+      const data=await r.json();
+      out.innerHTML=`<pre class="insp">${esc(JSON.stringify(data,null,1))}</pre>`;
+      if(name==='production_report'){
+        const rep=data;
+        const lufs=rep.audio_engineering?.integrated_lufs;
+        const tp=rep.audio_engineering?.true_peak_dbfs;
+        document.getElementById('qacard').innerHTML=`<div class="kv" style="text-align:left">
+          <b>Status</b><span><span class="chip ${esc(rep.status)}">${esc(rep.status)}</span></span>
+          <b>Duration</b><span>${rep.duration_seconds??'?'}s (window ${(rep.delivery_window_seconds||[]).join('–')||'?'}s)</span>
+          <b>Video</b><span>${esc(rep.video_codec)} ${(rep.resolution||[]).join('×')||'?'} @ ${esc(rep.fps)} · ${rep.frame_count??'?'} frames</span>
+          <b>Renderer</b><span>${esc(rep.renderer||'water')}${rep.presentation_mode?` · ${esc(rep.presentation_mode)}`:''}</span>
+          <b>Audio</b><span>${esc(rep.audio_codec)} ${rep.audio_sample_rate??'?'} Hz ${rep.audio_channels??'?'}ch · sync Δ${rep.audio_sync_delta_seconds??'?'}s${lufs!=null?` · ${lufs} LUFS / ${tp} dBFS`:''}</span>
+          <b>Fact check</b><span>${esc(rep.fact_check_verdict)}</span>
+          <b>Creative QA</b><span><span class="chip ${esc(rep.creative_qa_status)}">${esc(rep.creative_qa_status)}</span> ${esc(rep.creative_qa?.standard||'')}</span>
+          <b>Film SHA-256</b><span style="word-break:break-all;font:12px ui-monospace,monospace">${esc(rep.film_sha256)}</span>
+        </div>
+        <div class="row" style="margin-top:14px">
+          <a class="ghost" href="api/episodes/${encodeURIComponent(jobId)}/download">Download master ↓</a>
+          <a class="ghost" href="api/episodes/${encodeURIComponent(jobId)}/artifact/qa_json" target="_blank" rel="noopener">Render evidence ↗</a>
+        </div>`;
+      }
+    }
+  }catch(e){out.innerHTML=`<pre class="insp">fetch failed: ${esc(e)}</pre>`;}
+}
+
+/* ---------- review + approval ---------- */
+async function renderReview(jobId){
+  reviewJob=jobId;
+  const box=document.getElementById('review');
+  box.innerHTML='<p class="muted">loading review…</p>';
+  let d;
+  try{d=await(await fetch(`api/episodes/${encodeURIComponent(jobId)}/review`)).json();}
+  catch(e){box.innerHTML=`<p class="muted">review unavailable: ${esc(e)}</p>`;return;}
+  if(d.error){box.innerHTML=`<p class="muted">${esc(d.error)}</p>`;return;}
+
+  const cq=d.creative_qa||{}, tq=d.technical_qa||{}, ap=d.approval||{}, rs=d.research||{},
+        pv=d.provenance||{}, fc=d.fact_check||{}, sa=cq.storytelling_audit||{};
+  const verdict = cq.status||'NOT_RUN';
+
+  const banner = `<div class="banner ${verdict}">
+      <b>${esc(cq.standard||'TerraMind V2.1')}</b> ·
+      <span class="chip ${verdict}">${esc(verdict)}</span>
+      ${cq.dimensions_passed!=null?` · ${cq.dimensions_passed}/${cq.dimensions_total} dimensions`:''}
+      ${cq.llm_used===false?' · deterministic (llm_used: false)':''}
+      ${sa.clean_mp4_compliant?' · <span class="chip PASS">clean MP4 contract</span>':''}
+      ${sa.subject_specific_ratio!=null&&sa.compositions?.length?` · <span class="chip ${sa.generic_fallback_ratio<=0.35?'PASS':'FAIL'}">subject visuals ${sa.compositions.length-(sa.generic_fallback_count||0)}/${sa.compositions.length}</span>`:''}
+      ${(cq.mandatory_failures||[]).length?`<div style="margin-top:6px">failed: <b>${esc((cq.mandatory_failures||[]).join(', '))}</b></div>`:''}
+      ${(cq.limitations||[]).length?`<div class="muted" style="margin-top:6px">limitations: ${esc(cq.limitations.join(' · '))}</div>`:''}
+    </div>`;
+
+  const scenes=(d.episode?.scenes||[]).map((s,i)=>{
+    const t=(tq.scene_timing||[])[i]||{};
+    const vp=s.visual_plan||{};
+    const comp=vp.composition?`<div class="muted">${esc(vp.composition)}${vp.camera?` · cam: ${esc(vp.camera)}`:''}</div>`:'';
+    return `<tr><td>${s.scene_number}</td><td><b>${esc(s.title)}</b>${comp}</td>
+      <td>${esc((s.narration||'').slice(0,120))}${(s.narration||'').length>120?'…':''}</td>
+      <td>${t.frames??'?'}<span class="muted"> fr</span></td></tr>`;}).join('');
+
+  const history=(d.approvals||[]).slice().reverse().map(a=>`<div class="hist">
+      <span class="chip ${a.decision}">${esc(a.decision)}</span> ${esc(a.gate)} ·
+      ${esc(a.reviewer)} · ${esc(a.decided_at||'')} · creative QA ${esc(a.creative_qa_status||'?')}
+      ${a.notes?`<div class="muted">${esc(a.notes)}</div>`:''}</div>`).join('');
+
+  const rec = d.production_record || {};
+  const productionRecord = `<div class="banner ${rec.is_real_production?'':'NOT_RUN'}">
+      <b>Production record</b>
+      ${rec.production_mode
+        ? ` · <span class="chip ${esc(rec.production_mode)}">${esc(rec.production_mode)}</span>`
+        : ' · <span class="chip NOT_RUN">no record</span>'}
+      ${rec.available?'':`<div class="muted">${esc(rec.note||'')}</div>`}
+      ${rec.available?`<div class="rec">
+        <b>llm</b><span>${esc(rec.llm?.provider||'?')} → primary ${esc(rec.llm?.primary||'?')}
+          · model ${esc(rec.llm?.model||'?')} · allow_fallback ${rec.llm?.allow_fallback?'TRUE (unsafe)':'false'}
+          · real calls: ${rec.llm?.real_llm_call_occurred?`${rec.llm?.real_calls_made} (${esc((rec.llm?.providers_used||[]).join(', '))})`:'NONE'}</span>
+        <b>research</b><span>${rec.research?.live_performed?'live retrieval':'no live retrieval'}
+          · status ${esc(rec.research?.scholarly_search_status||'?')}
+          · providers ${esc((rec.research?.providers||[]).join(', ')||'—')}
+          · source ids ${rec.research?.source_count??0}</span>
+        <b>evidence</b><span>verdict ${esc(rec.fact_check?.verdict||'?')}
+          · assessed ${rec.fact_check?.real_evidence_assessed?'YES':'NO'}
+            (${rec.fact_check?.claims_assessed_count??0} claims,
+             ${rec.fact_check?.evidence_backed_count??0} evidence-backed)</span>
+        <b>narration</b><span>backend ${esc(rec.audio?.backend||'?')}
+          ${rec.audio?.fixture_audio_used?`· <span class="chip DEMO">fixture audio</span> (${esc(rec.audio?.takes_dir||'')})`:'· synthesised'}
+          · ${rec.audio?.take_count??0} takes ${rec.audio?.all_takes_present?'present on disk':'MISSING'}</span>
+        <b>master</b><span>${rec.render?.exists?`sha256 ${esc((rec.render?.sha256||'').slice(0,16))}…
+          ${rec.render?.hash_matches_report?'matches report':'DOES NOT MATCH REPORT'}`:'no film.mp4'}</span>
+        <b>qa</b><span>technical ${esc(rec.qa?.technical_status||'?')}
+          · creative ${esc(rec.qa?.creative_status||'?')}
+            (${rec.qa?.creative_dimensions_passed??'?'}/${rec.qa?.creative_dimensions_total??8} dimensions)</span>
+      </div>
+      ${(rec.not_real_production_because||[]).length
+        ? `<ul class="why">${rec.not_real_production_because.map(r=>`<li>${esc(r)}</li>`).join('')}</ul>`
+        : '<div class="muted" style="margin-top:6px">every production requirement was met by real dependencies</div>'}`:''}
+    </div>`;
+
+  const provenance = `<div class="banner ${pv.demo_agents?'NOT_RUN':''}">
+      <b>Provenance</b>${pv.demo_agents?' · <span class="chip PENDING">DEMO AGENTS</span>':''}
+      · llm ${esc(pv.mode?.llm||'?')} · voice ${esc(pv.voice_source||'?')}${pv.takes_dir?` (${esc(pv.takes_dir)})`:''}
+      · live research performed: ${pv.live_research_performed?'YES':'NO'}
+      ${(pv.limitations||[]).length?`<ul style="margin:6px 0 0;padding-left:18px">${pv.limitations.map(l=>`<li>${esc(l)}</li>`).join('')}</ul>`:''}
+    </div>`;
+
+  const claims=(rs.claims||[]).map(c=>`<tr>
+      <td>${esc(c.claim)}</td>
+      <td>${c.evidence_status?`<span class="chip ${c.evidence_status==='EVIDENCE_BACKED'?'PASS':'PENDING'}">${esc(c.evidence_status)}</span>`:'<span class="chip NOT_RUN">no evidence status</span>'}
+        ${c.verification_needed?`<div class="muted">${esc(c.verification_needed)}</div>`:''}</td>
+      <td>${esc(c.source_name||'—')}${c.source_url?`<div><a href="${esc(c.source_url)}" rel="noopener">link ↗</a></div>`:''}</td></tr>`).join('');
+
+  const cqa3 = cq.creative_qa_3 || null;
+  const cqa3m = cqa3?.metrics || null;
+  const csb = d.cinematic_storyboard || null;
+  const storytellingRow = tq.compositions?.length
+    ? `<b>storytelling</b><span>${esc(tq.renderer||tq.presentation_mode||'clean_fullscreen_2d')} · palette ${esc(tq.palette||'auto')}${cqa3m?` · ${cqa3m.distinct_main_scenes} shots / ${cqa3m.visual_beats_total} beats · avg ${cqa3m.avg_shot_duration_seconds}s/shot · fallback ${Math.round((cqa3m.generic_fallback_ratio||0)*100)}%`:''}${tq.render_performance?.elapsed_seconds!=null?` · render ${tq.render_performance.elapsed_seconds}s (${tq.render_performance.parallel_workers||1}w)`:''}</span>`
+    : '';
+  const checklistHtml = (cq.human_review_checklist||[]).length
+    ? `<details class="section"><summary><span>Creative QA 3.0 &amp; human review checklist</span>${cqa3m?`<span class="chip PASS">${cqa3m.distinct_main_scenes} shots · ${cqa3m.visual_beats_total} beats</span>`:''}</summary><div class="sec-body">
+        ${cqa3m?`<div class="kv" style="margin-bottom:10px">
+          <b>direction</b><span>${esc(cqa3.creative_direction||'A+C')}</span>
+          <b>density</b><span>${cqa3m.distinct_main_scenes} main shots (${cqa3m.unique_shot_renderers||'?'} unique designs) · ${cqa3m.visual_beats_total} beats · avg ${cqa3m.avg_shot_duration_seconds}s/shot</span>
+          <b>characters</b><span>${(cqa3m.characters_used||[]).length?esc(cqa3m.characters_used.join(', '))+` (${cqa3m.character_shots_count||0} shots, consistent: ${cqa3m.character_consistency_verified?'YES':'NO'})`:'none'}</span>
+          <b>motion &amp; camera</b><span>${cqa3m.camera_variation?.distinct_modes||0} camera modes · ${cqa3m.transition_variation?.distinct_transitions||0} transitions · static span ${cqa3m.max_static_frame_span_seconds??0}s · clean MP4: ${cqa3m.text_clutter_free?'YES':'NO'}</span>
+        </div>`:''}
+        <ul style="margin:0;padding-left:18px;font-size:13px">${(cq.human_review_checklist||[]).map(item=>`<li style="margin:4px 0">${esc(item.question)}</li>`).join('')}</ul>
+      </div></details>`
+    : '';
+  const shotlistHtml = (csb?.shots||[]).length
+    ? `<details class="section"><summary><span>Cinematic shotlist (${csb.shots.length} shots · ${csb.total_beats||0} beats)</span></summary><div class="sec-body">
+        <table class="dim"><tr><th>shot</th><th>time</th><th>visual concept &amp; character</th><th>camera &amp; transition</th></tr>${csb.shots.map(sh=>`<tr>
+          <td><b>${esc(sh.shot_id)}</b><div class="muted">${esc(sh.narrative_purpose||'')}</div></td>
+          <td style="white-space:nowrap">${sh.start_seconds}s<div class="muted">${sh.duration_seconds}s</div></td>
+          <td><b>${esc(sh.main_subject||'')}</b> <span class="muted">(${esc(sh.environment||'')})</span>${sh.character?`<div class="muted">char: ${esc(sh.character.name)} · ${esc(sh.character.action)} (${esc(sh.character.expression)})</div>`:''}<div class="muted" style="margin-top:3px">"${esc(sh.narration_segment||'')}"</div></td>
+          <td>${esc(sh.camera?.framing||'')} · ${esc(sh.camera?.mode||'')}<div class="muted">in: ${esc(sh.transition_in||'')}</div></td>
+        </tr>`).join('')}</table>
+      </div></details>`
+    : '';
+
+  box.innerHTML = banner + `
+    <div class="kv" style="margin-bottom:14px">
+      <b>job</b><span>${esc(d.job_id)}</span>
+      <b>topic</b><span><b>${esc(d.topic)}</b></span>
+      <b>pillar</b><span>${esc(d.pillar||'(not recorded)')}</span>
+      <b>plate identity</b><span>${esc(d.episode?.series_label||'?')} · ${esc(d.episode?.footer_label||'?')}</span>
+      ${storytellingRow}
+      <b>source</b><span>${esc(d.episode?.source_provenance||'?')}</span>
+      <b>mode</b><span>llm ${esc(d.mode?.llm||'?')} · voice ${esc(d.mode?.tts||'?')} · script <span class="chip ${d.script_source==='manual'?'MANUAL':'PASS'}">${esc(d.script_source||'ai')}</span> (${esc(d.editorial_review_status||'completed')})</span>
+      <b>technical QA</b><span>${esc(tq.status||'?')}${tq.checks_passed!=null?` (${tq.checks_passed}/${tq.checks_total})`:''} · ${tq.duration_seconds??'?'}s in ${esc((tq.delivery_window_seconds||[]).join('–'))}s · ${esc((tq.resolution||[]).join('×'))} @ ${esc(tq.fps||'?')} · sync Δ${tq.audio_sync_delta_seconds??'?'}s</span>
+      <b>audio engineering</b><span>${tq.audio_engineering?.integrated_lufs!=null?`${tq.audio_engineering.integrated_lufs} LUFS · TP ${tq.audio_engineering.true_peak_dbfs} dBFS`:esc((tq.audio_audit?.warnings||[]).join(' · ')||'no warnings')}</span>
+      <b>research</b><span>${esc(rs.status||'?')} · source status ${esc(rs.source_status||'?')} · ${rs.relevant_source_count??rs.retrieved_source_count??0} retrieved/relevant sources · evidence ${esc(rs.source_verification_summary?.evidence_verification||'NOT_ESTABLISHED')}</span>
+      <b>fact check</b><span>${esc(fc.verdict||'?')}${fc.insufficient_evidence?' · insufficient evidence (0 claims assessed)':''}${fc.source_review_required?' · human source review required':''}</span>
+      <b>film sha256</b><span style="word-break:break-all;font:12px ui-monospace,monospace">${esc(tq.film_sha256||'?')}</span>
+    </div>
+
+    <div class="gate">
+      <div class="kv">
+        <b>approval state</b><span><span class="chip ${ap.approval_status}">${esc(ap.approval_status)}</span> · auto-publish allowed: ${ap.auto_publish_allowed?'YES':'NO'}</span>
+        <b>creative_review</b><span>${ap.decisions?.creative_review?.decision?`<span class="chip ${ap.decisions.creative_review.decision}">${esc(ap.decisions.creative_review.decision)}</span> by ${esc(ap.decisions.creative_review.reviewer)}`:'no decision yet'}</span>
+        <b>publication</b><span>${ap.decisions?.publication?.decision?`<span class="chip ${ap.decisions.publication.decision}">${esc(ap.decisions.publication.decision)}</span> by ${esc(ap.decisions.publication.reviewer)}`:'no decision yet'}</span>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <input id="reviewer" type="text" placeholder="Reviewer name (required)" value="${esc(storeGet('tmReviewer'))}">
+      </div>
+      <div class="row" style="margin-top:8px">
+        <textarea id="notes" placeholder="Review notes — required when rejecting; the creative gate only accepts an approval when all eight dimensions PASSED."></textarea>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="ok" data-gate="creative_review" data-decision="APPROVED">Approve creative review</button>
+        <button class="reject" data-gate="creative_review" data-decision="REJECTED">Reject creative review</button>
+        <button class="ok" data-gate="publication" data-decision="APPROVED">Approve publication</button>
+        <button class="reject" data-gate="publication" data-decision="REJECTED">Reject publication</button>
+        <a class="ghost" href="api/episodes/${encodeURIComponent(d.job_id)}/download">Download master ↓</a>
+      </div>
+      <div id="gate-msg" class="muted" style="margin-top:8px"></div>
+      ${history?`<h3>Decision history (append-only)</h3>${history}`:''}
+    </div>
+
+    <details class="section" ${verdict==='FAILED'?'open':''}>
+      <summary><span>Creative dimensions (${cq.dimensions_passed??'?'}/${cq.dimensions_total??8})</span><span class="chip ${verdict}">${esc(verdict)}</span></summary>
+      <div class="sec-body">${dimTable(cq.dimensions)}</div>
+    </details>
+    ${checklistHtml}
+    ${shotlistHtml}
+
+    <details class="section">
+      <summary><span>Scenes, narration &amp; voice takes (${(d.episode?.scenes||[]).length} scenes)</span></summary>
+      <div class="sec-body">
+        ${scenes?`<table class="dim"><tr><th>#</th><th>scene</th><th>narration</th><th>frames</th></tr>${scenes}</table>`:'<p class="muted">No scenes recorded.</p>'}
+        ${d.narration_takes?.length?`<h3>Voice takes (preview)</h3>`+d.narration_takes.map(t=>`
+          <div class="row" style="align-items:center;margin-bottom:6px">
+            <span class="muted" style="flex:0 0 64px">scene ${t.scene_number}</span>
+            ${t.url?`<audio controls src="${t.url}" style="flex:1 1 180px;height:34px"></audio>`
+                   :`<span class="muted" style="flex:1">take not available as an artifact</span>`}
+            <span class="muted" style="flex:0 0 auto">${t.exists?`${t.size_bytes} B on disk`:'MISSING'}</span>
+          </div>`).join(''):''}
+      </div>
+    </details>
+
+    <details class="section">
+      <summary><span>Research, claims &amp; fact check (${(rs.sources||[]).length} sources)</span></summary>
+      <div class="sec-body">
+        ${(fc.issues||[]).length?`<h3>Fact-check issues</h3><ul class="muted" style="margin:0 0 10px;padding-left:18px">${fc.issues.map(i=>`<li>${esc(i)}</li>`).join('')}</ul>`:''}
+        ${claims?`<h3>Claims &amp; sources</h3><table class="dim"><tr><th>claim</th><th>evidence</th><th>source</th></tr>${claims}</table>`:'<p class="muted">No claims recorded.</p>'}
+        ${(rs.sources||[]).length?`<h3>Retrieved sources</h3><table class="dim"><tr><th>id</th><th>title</th><th>coverage</th><th>identity</th></tr>${rs.sources.map(s=>`<tr><td>${esc(s.source_id)}</td><td>${esc(s.title)}${s.url?` <a href="${esc(s.url)}" rel="noopener">↗</a>`:''}</td><td>${esc(s.coverage||'?')}</td><td>${esc(s.identity_verification_status||'?')}</td></tr>`).join('')}</table>`:''}
+      </div>
+    </details>
+
+    ${(d.asset_manifest?.assets||[]).length?`
+    <details class="section">
+      <summary><span>Visual assets (${d.asset_manifest.assets.filter(a=>a.role==='plate').length} scenes)</span></summary>
+      <div class="sec-body">
+        <div class="assets-grid">${d.asset_manifest.assets.filter(a=>a.role==='plate').map(a=>{
+          const fname=(a.path||'').split('/').pop();
+          return `<div class="asset-card"><a href="api/episodes/${encodeURIComponent(d.job_id)}/assets/${encodeURIComponent(fname)}" target="_blank" rel="noopener">
+            <img src="api/episodes/${encodeURIComponent(d.job_id)}/assets/${encodeURIComponent(fname)}" alt="${esc(a.asset_id)}" loading="lazy"></a>
+            <div><b>S${a.scene_number}</b> · ${esc(a.motif_family||'')}</div>
+            <div class="muted">${esc(a.motion_directive||'')}</div></div>`;
+        }).join('')}</div>
+      </div>
+    </details>`:''}
+
+    ${d.scene_generation_state?`
+    <details class="section">
+      <summary><span>Scene generation &amp; Veo/Atlas status (${esc(d.scene_generation_state.provider||'atlas_local')})</span><span class="chip">${esc(d.scene_generation_state.status||'PENDING')}</span></summary>
+      <div class="sec-body">
+        <div class="muted">Estimated cost: $${Number(d.scene_generation_state.total_estimated_cost_usd||0).toFixed(2)} / cap $${Number(d.scene_generation_state.max_cost_usd||0).toFixed(2)}</div>
+        <table class="dim"><tr><th>scene</th><th>state</th><th>subject / model</th><th>detail / error</th></tr>
+        ${Object.entries(d.scene_generation_state.scenes||{}).map(([sk,sv])=>`<tr><td>${esc(sk)}</td><td><b>${esc(sv.state||'')}</b></td><td>${esc(sv.hero_subject||sv.model||'')}</td><td>${esc(sv.error||sv.note||'')}</td></tr>`).join('')}
+        </table>
+      </div>
+    </details>`:''}
+
+    ${d.review_pack?`
+    <details class="section">
+      <summary><span>Visual review pack · Contact sheet &amp; scene previews (${(d.review_pack.keyframes||[]).length} scenes)</span></summary>
+      <div class="sec-body">
+        ${d.review_pack.contact_sheet?`<p><a href="api/episodes/${encodeURIComponent(d.job_id)}/review-pack/contact_sheet.png" target="_blank" rel="noopener"><img src="api/episodes/${encodeURIComponent(d.job_id)}/review-pack/contact_sheet.png" alt="Contact sheet" style="max-width:100%;border-radius:8px;"></a></p>`:''}
+        <div class="assets-grid">${(d.review_pack.keyframes||[]).map(kf=>{
+          const fname=(kf.path||'').split('/').pop();
+          const pv=(d.review_pack.scene_previews||[]).find(p=>p.scene_number===kf.scene_number);
+          const pvName=pv?(pv.path||'').split('/').pop():'';
+          return `<div class="asset-card"><a href="api/episodes/${encodeURIComponent(d.job_id)}/review-pack/${encodeURIComponent(fname)}" target="_blank" rel="noopener"><img src="api/episodes/${encodeURIComponent(d.job_id)}/review-pack/${encodeURIComponent(fname)}" alt="Scene ${kf.scene_number}" loading="lazy"></a><div><b>Scene ${kf.scene_number}</b> @ ${kf.timestamp_seconds}s</div>${pvName?`<a href="api/episodes/${encodeURIComponent(d.job_id)}/review-pack/${encodeURIComponent(pvName)}" target="_blank" rel="noopener">Preview MP4 ↗</a>`:''}</div>`;
+        }).join('')}</div>
+      </div>
+    </details>`:''}
+
+    ${cq.creative_qa_4?`
+    <details class="section">
+      <summary><span>Creative QA 4.0 — Semantic visual correctness (${Number(cq.creative_qa_4.overall_score_out_of_5||0).toFixed(2)}/5.0)</span><span class="chip">${esc(cq.creative_qa_4.status||'')}</span></summary>
+      <div class="sec-body">
+        <div class="muted">Golden Ref: ${esc(cq.creative_qa_4.golden_reference||'')} · Domain: ${esc(cq.creative_qa_4.domain||'')} · Blocking failures: ${(cq.creative_qa_4.blocking_failures||[]).length ? esc(cq.creative_qa_4.blocking_failures.join(', ')) : 'None'}</div>
+        <table class="dim"><tr><th>criterion</th><th>score / 5</th><th>reason</th></tr>
+        ${Object.entries(cq.creative_qa_4.criteria||{}).map(([ck,cv])=>`<tr><td>${esc(ck)}</td><td><b>${Number(cv.score||0).toFixed(2)}</b></td><td>${esc(cv.reason||'')}</td></tr>`).join('')}
+        </table>
+      </div>
+    </details>`:''}
+
+    <details class="section">
+      <summary><span>Production record &amp; provenance</span>${rec.production_mode?`<span class="chip ${esc(rec.production_mode)}">${esc(rec.production_mode)}</span>`:''}</summary>
+      <div class="sec-body">${productionRecord + provenance}</div>
+    </details>`;
+
+  box.querySelectorAll('button[data-gate]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const reviewer=document.getElementById('reviewer').value.trim();
+      const notes=document.getElementById('notes').value.trim();
+      storeSet('tmReviewer',reviewer);
+      const msg=document.getElementById('gate-msg');
+      btn.disabled=true;msg.textContent='recording…';
+      try{
+        const r=await fetch(`api/episodes/${encodeURIComponent(d.job_id)}/approvals`,
+          {method:'POST',headers:{'Content-Type':'application/json'},
+           body:JSON.stringify({gate:btn.dataset.gate,decision:btn.dataset.decision,reviewer,notes})});
+        const body=await r.json().catch(()=>({}));
+        if(!r.ok){
+          msg.innerHTML=`<span style="color:var(--red)">${esc(body.error||('HTTP '+r.status))}</span>`
+            +(body.blockers?`<div class="muted">${body.blockers.map(esc).join('<br>')}</div>`:'');
+        }else{
+          msg.innerHTML=`<span style="color:var(--green)">Recorded ${esc(body.recorded.decision)} at ${esc(body.recorded.gate)}.</span>
+            <div class="muted">Nothing was published — this tool records decisions only.</div>`;
+          document.getElementById('notes').value='';
+          renderReview(d.job_id);
+          loadHistory();
+        }
+      }catch(e){msg.textContent=`request failed: ${e}`;}
+      btn.disabled=false;
+    };
+  });
+}
+
+/* ---------- polling / history ---------- */
+async function poll(){
+  if(!current)return;
+  let job;
+  try{job=await(await fetch(`api/episodes/${encodeURIComponent(current)}`)).json();}
+  catch(e){return;}
+  if(job.error&&!job.stages)return;
+  renderStages(job);
+  if(job.status==='VERIFIED'){
+    clearInterval(timer);timer=null;
+    const v=document.getElementById('v');
+    v.src=`api/episodes/${encodeURIComponent(current)}/film.mp4?t=${Date.now()}`;
+    v.hidden=false;document.getElementById('vmsg').textContent='';
+    showArtifact('production_report',current);
+    renderReview(current);
+    loadHistory();
+  }else if(job.status==='FAILED'){
+    clearInterval(timer);timer=null;renderReview(current);loadHistory();
+  }
+}
+
+function startTracking(jobId){
+  current=jobId;
+  if(timer)clearInterval(timer);
+  poll();timer=setInterval(poll,1500);
+}
+
+/* ---------- Manual Script Mode controls & live duration estimator ---------- */
+function setScriptMode(mode){
+  scriptMode = mode === 'manual' ? 'manual' : 'ai';
+  const aiBtn = document.getElementById('mode-ai');
+  const manBtn = document.getElementById('mode-manual');
+  const panel = document.getElementById('manual-panel');
+  aiBtn.classList.toggle('active', scriptMode === 'ai');
+  manBtn.classList.toggle('active', scriptMode === 'manual');
+  aiBtn.setAttribute('aria-selected', scriptMode === 'ai' ? 'true' : 'false');
+  manBtn.setAttribute('aria-selected', scriptMode === 'manual' ? 'true' : 'false');
+  panel.hidden = scriptMode !== 'manual';
+  if(scriptMode === 'manual') updateManualEstimateLocal();
+}
+
+function updateManualEstimateLocal(){
+  const txt = document.getElementById('manual-script').value.trim();
+  const words = txt ? (txt.match(/[A-Za-z0-9]+(?:['’-][A-Za-z0-9]+)*/g) || []).length : 0;
+  const estSpeech = words ? (words / (3.02 * 0.92)) : 0;
+  const estVideo = words ? +(estSpeech + (6 * 8.5 / 24)).toFixed(1) : 0;
+  const stats = document.getElementById('manual-stats');
+  const warn = document.getElementById('manual-warn');
+  stats.textContent = `${words} words · est. ${estVideo.toFixed(1)}s / 90.0s max (target 75–85s)`;
+  manualOverLimit = estVideo > 90.0;
+  if(!txt){
+    warn.hidden = true;
+    return;
+  }
+  if(manualOverLimit){
+    warn.hidden = false;
+    warn.className = 'manual-warn over';
+    warn.textContent = `Duration warning: estimated ${estVideo.toFixed(1)}s exceeds the hard 90.0s limit. Shorten or edit your manual script before starting production (TerraMind never alters manual scripts automatically).`;
+  }else if(estVideo < 70.0){
+    warn.hidden = false;
+    warn.className = 'manual-warn';
+    warn.textContent = `Short script notice: estimated ${estVideo.toFixed(1)}s is below the 75–85s ideal target (70–90s delivery window).`;
+  }else{
+    warn.hidden = true;
+  }
+}
+
+async function syncManualEstimateServer(){
+  if(scriptMode !== 'manual') return;
+  const txt = document.getElementById('manual-script').value.trim();
+  if(!txt) return;
+  try{
+    const r = await fetch('api/episodes/estimate-script', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({manual_script: txt}),
+    });
+    if(!r.ok) return;
+    const d = await r.json();
+    const stats = document.getElementById('manual-stats');
+    const warn = document.getElementById('manual-warn');
+    stats.textContent = `${d.word_count} words · est. ${Number(d.estimated_video_seconds).toFixed(1)}s / ${Number(d.max_video_duration_seconds||90).toFixed(1)}s max (target ${d.target_min_seconds||75}–${d.target_max_seconds||85}s)`;
+    manualOverLimit = Boolean(d.exceeds_hard_limit);
+    if(d.warning){
+      warn.hidden = false;
+      warn.className = d.exceeds_hard_limit ? 'manual-warn over' : 'manual-warn';
+      warn.textContent = d.warning;
+    }else{
+      warn.hidden = true;
+    }
+  }catch(e){}
+}
+
+document.getElementById('mode-ai').onclick = () => setScriptMode('ai');
+document.getElementById('mode-manual').onclick = () => setScriptMode('manual');
+document.getElementById('manual-script').oninput = () => {
+  updateManualEstimateLocal();
+  clearTimeout(estTimer);
+  estTimer = setTimeout(syncManualEstimateServer, 350);
+};
+
+/* ---------- actions ---------- */
+document.getElementById('backend').onchange=e=>{
+  document.getElementById('takesdir').style.display=e.target.value==='file'?'block':'none';
+};
+document.getElementById('topic').oninput=()=>{clearTimeout(clsTimer);clsTimer=setTimeout(classifyTopic,400);};
+document.getElementById('pillar').onchange=classifyTopic;
+document.getElementById('go').onclick=async()=>{
+  const topic=document.getElementById('topic').value.trim();
+  if(!topic){alert('Enter a topic first.');return;}
+  const manualText = document.getElementById('manual-script').value.trim();
+  if(scriptMode === 'manual'){
+    if(!manualText){
+      document.getElementById('errbox').innerHTML='<div class="err">Manual Script Mode requires a non-empty script. Paste or type your final narration script before starting production.</div>';
+      document.getElementById('manual-script').focus();
+      return;
+    }
+    if(manualOverLimit){
+      document.getElementById('errbox').innerHTML='<div class="err">Manual script exceeds the mandatory 90-second maximum video duration. Please shorten or edit your script first.</div>';
+      document.getElementById('manual-script').focus();
+      return;
+    }
+  }
+  const body={topic,demo:document.getElementById('demo').checked,
+              pillar:document.getElementById('pillar').value,
+              voice_backend:document.getElementById('backend').value,
+              script_source:scriptMode};
+  if(scriptMode === 'manual') body.manual_script = manualText;
+  if(body.voice_backend==='file')body.takes_dir=document.getElementById('takesdir').value.trim();
+  document.getElementById('go').disabled=true;
+  document.getElementById('v').hidden=true;document.getElementById('vmsg').textContent='Producing…';
+  document.getElementById('qacard').innerHTML='';
+  document.getElementById('review').innerHTML='<p class="muted">Production started — the review panel fills in when the gates have run.</p>';
+  const r=await fetch('api/episodes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await r.json().catch(()=>({}));
+  document.getElementById('go').disabled=false;
+  if(!r.ok){
+    document.getElementById('errbox').innerHTML=`<div class="err">${esc(data.error||('HTTP '+r.status))}</div>`;
+    return;
+  }
+  startTracking(data.job_id);
+};
+document.getElementById('tabs').onclick=e=>{
+  const a=e.target.dataset.a;if(!a||!current)return;
+  document.getElementById('tabs').querySelectorAll('button').forEach(btn=>btn.classList.remove('active'));
+  e.target.classList.add('active');
+  const map={script:'04_script',storyboard:'05_storyboard',research:'02_research',
+             fact_check:'03_fact_check',episode:'episode',
+             production_report:'production_report',technical_qa:'technical_qa_json',
+             asset_manifest:'asset_manifest',creative:'creative'};
+  showArtifact(map[a]||a,current);
+};
+
+async function loadHistory(){
+  try{
+    const {jobs}=await(await fetch('api/episodes')).json();
+    const box=document.getElementById('history');
+    if(!jobs.length){box.innerHTML='<p class="muted">none yet</p>';return;}
+    box.innerHTML=jobs.map(j=>`<div class="ep-item${j.job_id===current?' selected':''}">
+      <div>
+        <a href="#" class="ep-title" data-job="${esc(j.job_id)}">${esc(j.topic||j.job_id)}</a>
+        <div class="ep-meta">
+          <span class="chip ${j.outcome_class||j.status}">${esc(j.outcome_class||j.status)}</span>
+          ${j.script_source==='manual'?'<span class="chip MANUAL">MANUAL SCRIPT</span>':''}
+          ${j.production_mode?`<span class="chip ${esc(j.production_mode)}">${esc(j.production_mode)}</span>`:''}
+          <span class="chip ${esc(j.approval_status)}">${esc(j.approval_status||'?')}</span>
+        </div>
+        <div class="detail" style="margin-top:6px">${esc(j.job_id)} · llm ${esc(j.mode?.llm||'?')} · voice ${esc(j.mode?.tts||'?')} · stages ${j.stages_passed}/${j.stages_total}</div>
+        <div class="detail">technical ${esc(j.technical_qa)} · creative ${esc(j.creative_qa_status||j.creative_qa)}
+          ${j.creative_dimensions_passed!=null?`(${j.creative_dimensions_passed}/${j.creative_dimensions_total||8})`:''}
+          ${(j.creative_mandatory_failures||[]).length?` · failed: ${esc(j.creative_mandatory_failures.join(', '))}`:''}</div>
+      </div>
+      <span class="muted" style="white-space:nowrap">${j.film_preview?'🎞 film':''}</span>
+    </div>`).join('');
+    box.querySelectorAll('a[data-job]').forEach(a=>a.onclick=e=>{
+      e.preventDefault();const id=a.dataset.job;
+      document.getElementById('v').hidden=true;document.getElementById('qacard').innerHTML='';
+      current=id;
+      loadHistory();
+      fetch(`api/episodes/${encodeURIComponent(id)}`).then(r=>r.json()).then(job=>{
+        renderStages(job);
+        if(job.film_preview){const v=document.getElementById('v');
+          v.src=`api/episodes/${encodeURIComponent(id)}/film.mp4?t=${Date.now()}`;v.hidden=false;
+          document.getElementById('vmsg').textContent='';showArtifact('production_report',id);}
+        renderReview(id);
+      });
+    });
+  }catch(e){}
+}
+
+/* ---------- Water fixture card (unchanged v1.0.0 behavior) ---------- */
+let rev='';
+async function fpoll(){
+  let x;try{x=await(await fetch('/status')).json();}catch(e){return;}
+  s.textContent=x.status;b.disabled=x.status==='Rendering';
+  if(x.preview){if(!fv.src||rev==='Rendering'&&x.status==='Verified')fv.src='/film.mp4?t='+Date.now();fv.hidden=q.hidden=false}
+  rev=x.status;
+}
+b.onclick=async()=>{b.disabled=true;await fetch('/produce',{method:'POST'});fpoll()};
+
+loadProviders();loadPillars();fpoll();setInterval(fpoll,2500);loadHistory();
+</script>
+<script src="static/studio_evolution.js" defer></script>
+</body>
+</html>

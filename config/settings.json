@@ -1,0 +1,149 @@
+{
+  "studio_name": "TerraMind AI Content Factory",
+  "tagline": "Big Questions. Tiny Videos.",
+  "language": "English",
+  "max_video_duration_seconds": 90,
+  "target_duration_seconds": 80,
+  "target_words_min": 185,
+  "target_words_max": 218,
+  "daily_target": 3,
+  "content_pillars": [
+    "science",
+    "history",
+    "technology",
+    "psychology",
+    "phenomena"
+  ],
+  "content_pillars_note": "Five supported pillars. Topic routing lives in core/director.py:_infer_pillar (topic-aware, never a fixed topic list); astronomy is a science sub-domain and the renderer specialises its plate identity (SPACE STUDIES / ASTRONOMY) via production/water/episode.resolve_identity. The legacy pillar value 'space' is still accepted for historical jobs and explicit requests.",
+  "visual_style": "rich_illustrated_cartoon_explainer",
+  "atlas_style": "illustrated_atlas_motion_explainer",
+  "golden_reference": "V2.1-Follow-the-Bolt.mp4",
+  "visual_direction": "2d_cartoon_explainer",
+  "character_style": "recurring_guide",
+  "illustration_detail": "rich_illustrated_assets",
+  "animation_style": "story_driven",
+  "color_system": "adaptive_palette",
+  "brand_palette": "adaptive_topic_palette",
+  "aspect_ratio": "9:16",
+  "resolution": "720x1280",
+  "fps": 24,
+  "video_generation": {
+    "provider": "atlas_local",
+    "official_veo_provider": "google_veo",
+    "model": "veo-3.1-generate-001",
+    "preview_model": "veo-3.1-fast-generate-001",
+    "gemini_api_model": "veo-3.1-generate-preview",
+    "aspect_ratio": "9:16",
+    "resolution": "720p",
+    "clip_duration_seconds": 8,
+    "max_reference_images": 3,
+    "max_cost_usd": 0.0,
+    "allow_silent_local_fallback": false
+  },
+  "llm": {
+    "_policy": "PRODUCTION: Explicit provider selection with allow_fallback=false (no silent provider switching, no automatic paid fallback). Preferred cloud option: Gemini API Free Tier (primary=\"gemini\"). Explicitly selectable alternatives: DeepSeek Deploy (primary=\"deploy\" or TERRAMIND_LLM_PROVIDER=deploy) and local Ollama (provider=\"ollama\" or TERRAMIND_LLM_PROVIDER=ollama). Never re-enable allow_fallback for a real production run.",
+    "provider": "hybrid",
+    "primary": "gemini",
+    "fallback": "ollama",
+    "allow_fallback": false,
+    "max_concurrency": 2,
+    "deploy": {
+      "_comment": "DeepSeek V4.1 Flash via Deploy Models (OpenAI-compatible). Explicitly selectable alternative. Credentials and endpoint come from the environment: DEPLOY_API_KEY, DEPLOY_BASE_URL, DEPLOY_MODEL. Never commit keys.",
+      "base_url": "https://api-cdn.deploy.com/api/v1",
+      "model": "deepseek-ai/deepseek-v4.1-flash-1017",
+      "temperature": 0.55,
+      "timeout_seconds": 60,
+      "max_retries": 3
+    },
+    "gemini": {
+      "_comment": "Google Gemini API Free Tier (preferred cloud option). Credentials come from GEMINI_API_KEY; optional overrides: GEMINI_MODEL, GEMINI_LITE_MODEL, GEMINI_REASONING_MODEL, GEMINI_BASE_URL. Live probe 2026-11-24: gemini-3.5-flash-lite HTTP 200 OK (624ms); gemini-3.8-flash HTTP 503 high demand; gemini-4-argon HTTP 429 limit:0 on Free Tier (Paid Tier opt-in only). Never commit keys.",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta",
+      "model": "gemini-3.8-flash",
+      "lite_model": "gemini-3.5-flash-lite",
+      "reasoning_model": "gemini-4-argon",
+      "temperature": 0.55,
+      "timeout_seconds": 60,
+      "max_retries": 3
+    },
+    "ollama": {
+      "base_url": "http://127.0.0.1:11434",
+      "model": "qwen2.5:3b",
+      "temperature": 0.55,
+      "timeout_seconds": 900,
+      "keep_alive": "15m",
+      "num_ctx": 8192,
+      "num_predict": 1600,
+      "generation_limits": {
+        "Scriptwriter": {
+          "num_predict": 2304,
+          "num_ctx": 8192
+        },
+        "Researcher": {
+          "num_predict": 1920,
+          "num_ctx": 8192
+        },
+        "Fact Checker": {
+          "num_predict": 2304,
+          "num_ctx": 8192
+        },
+        "Quality Controller": {
+          "num_predict": 1280,
+          "num_ctx": 8192
+        },
+        "Creative Director": {
+          "num_predict": 2560,
+          "num_ctx": 8192
+        }
+      }
+    },
+    "model_routing": {
+      "Trend Scout": "lite",
+      "SEO & Publisher": "lite",
+      "Growth Analyst": "lite",
+      "Researcher": "standard",
+      "Fact Checker": "standard",
+      "Scriptwriter": "standard",
+      "Creative Director": "standard",
+      "Quality Controller": "standard",
+      "Gemini Scientific Reviewer": "lite"
+    }
+  },
+  "database": {
+    "enabled": true,
+    "path": "database/terramind.db",
+    "backup_dir": "database/backups"
+  },
+  "safety": {
+    "require_human_review_before_publish": true,
+    "require_sources": true,
+    "auto_publish_enabled": false,
+    "youtube_api_configured": false
+  },
+  "production": {
+    "blender_binary": "blender",
+    "ffmpeg_binary": "ffmpeg",
+    "preview_width": 360,
+    "preview_height": 640,
+    "preview_fps": 12,
+    "preview_seconds": 8
+  },
+  "audio": {
+    "enabled": true,
+    "voice": "alba",
+    "language": "english",
+    "ffmpeg_path": "ffmpeg",
+    "ffprobe_path": "ffprobe",
+    "device": "cpu",
+    "quantize": false,
+    "target_lufs": -16.0,
+    "true_peak_dbfs": -2.0,
+    "duration_tolerance_seconds": 5,
+    "temperature": 0.46,
+    "speech_rate": 0.92,
+    "eos_threshold": -4.0,
+    "frames_after_eos": 4
+  },
+  "target_duration_min_seconds": 75,
+  "target_duration_max_seconds": 85,
+  "hard_duration_limit_seconds": 90
+}

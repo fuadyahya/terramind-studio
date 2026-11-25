@@ -1,0 +1,5 @@
+# Development and test toolchain (not required to run the studio).
+# Install with: pip install -r requirements-dev.txt
+-r requirements.txt
+pytest>=8
+pypdf>=4

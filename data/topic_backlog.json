@@ -1,0 +1,17 @@
+{
+  "science": [
+    {"topic": "Why does metal feel colder than wood at the same temperature?", "angle": "Heat transfer and thermal conductivity", "status": "idea"},
+    {"topic": "Why do we see lightning before hearing thunder?", "angle": "Light and sound travel at different speeds", "status": "idea"},
+    {"topic": "How can geckos climb smooth walls?", "angle": "Microscopic structures and intermolecular forces", "status": "idea"}
+  ],
+  "history": [
+    {"topic": "How did Roman concrete survive for so long?", "angle": "Ancient materials and modern materials science", "status": "idea"},
+    {"topic": "Why was the Library of Alexandria so important?", "angle": "Knowledge, institutions, and historical uncertainty", "status": "idea"},
+    {"topic": "How did the Antikythera mechanism work?", "angle": "An ancient geared astronomical calculator", "status": "idea"}
+  ],
+  "space": [
+    {"topic": "Why is space silent?", "angle": "Sound needs a medium; space is close to a vacuum", "status": "demo_seed"},
+    {"topic": "Why does Mars look red?", "angle": "Iron minerals and oxidized dust", "status": "idea"},
+    {"topic": "What would happen if the Moon disappeared?", "angle": "Tides, rotation, and long-term consequences", "status": "idea"}
+  ]
+}

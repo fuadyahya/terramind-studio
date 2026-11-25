@@ -1,0 +1,16 @@
+{
+  "director": {"id": "00", "name": "Studio Director", "module": "agents.director", "owns_release_gate": true},
+  "agents": [
+    {"id": "01", "name": "Trend Scout", "module": "agents.trend_scout", "input": ["topic", "pillar"], "output": "01_idea.json"},
+    {"id": "02", "name": "Researcher", "module": "agents.researcher", "input": ["idea"], "output": "02_research.json"},
+    {"id": "03", "name": "Fact Checker", "module": "agents.fact_checker", "input": ["idea", "research"], "output": "03_fact_check.json"},
+    {"id": "04", "name": "Scriptwriter", "module": "agents.scriptwriter", "input": ["idea", "research", "fact_check"], "output": "04_script.json"},
+    {"id": "05", "name": "Creative Director", "module": "agents.creative_director", "input": ["script"], "output": "05_storyboard.json"},
+    {"id": "06", "name": "3D Animator", "module": "agents.animator", "input": ["storyboard"], "output": "06_animation_plan.json"},
+    {"id": "07", "name": "Voice Director", "module": "agents.voice_director", "input": ["script"], "output": "07_voice_plan.json"},
+    {"id": "08", "name": "Video Editor", "module": "agents.editor", "input": ["storyboard", "script", "voice_plan"], "output": "08_edit_plan.json"},
+    {"id": "09", "name": "Quality Controller", "module": "agents.quality_controller", "input": ["all_production_artifacts"], "output": "09_quality_report.json"},
+    {"id": "10", "name": "SEO & Publisher", "module": "agents.publisher", "input": ["script", "idea"], "output": "10_youtube_metadata.json"},
+    {"id": "11", "name": "Growth Analyst", "module": "agents.analyst", "input": ["idea", "script", "metadata"], "output": "11_analytics_plan.json"}
+  ]
+}

@@ -1,0 +1,78 @@
+.venv/
+__pycache__/
+*.py[cod]
+.env
+outputs/*
+!outputs/.gitkeep
+logs/*
+!logs/.gitkeep
+.DS_Store
+*.wav
+*.mp3
+*.mp4
+*.blend1
+integrations/vendor/
+credentials/
+token.json
+client_secret*.json
+
+# Local backups
+backups/
+
+# Database files and backups
+database/*.db
+database/*.sqlite
+database/*.sqlite3
+database/backups/
+
+# Generated output
+output/*
+!output/.gitkeep
+
+# Python and test cache
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Temporary files
+*.tmp
+*.log
+
+# Temporary test and processing artifacts
+tmp/
+
+# Local source backups
+*.bak
+*.bak[0-9]
+*.backup*
+
+# Additional secret protection
+.env.*
+!.env.example
+*.pem
+*.key
+
+# All local backup naming patterns
+*.bak*
+*.backup*
+
+# Approved narration inputs are source assets, not generated run output.
+!production/water/take*.mp3
+delivery/
+
+# Arena session artifacts (downloaded release ZIPs)
+google_drive/
+
+# deployment packages built by scripts/build_deployment_package.py
+dist/
+
+# --- change-control additions (targeted upgrade) ---
+*.db
+*.db-journal
+.terramind_vault.key
+database/.terramind_vault.key
+.backup_mandate_src_*/
+.agents/
+skills-lock.json

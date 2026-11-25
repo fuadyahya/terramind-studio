@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 620" role="img" aria-label="Sun, sea, mountain and cloud">
+  <defs>
+    <linearGradient id="field" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#14384a"/><stop offset="1" stop-color="#0b2537"/>
+    </linearGradient>
+    <linearGradient id="sea" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#328e9a"/><stop offset="1" stop-color="#13526b"/>
+    </linearGradient>
+    <radialGradient id="sunshine">
+      <stop stop-color="#ffd98a" stop-opacity=".42"/><stop offset="1" stop-color="#ffd98a" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="round"><rect x="14" y="14" width="592" height="592" rx="296"/></clipPath>
+  </defs>
+  <circle cx="310" cy="310" r="297" fill="url(#field)" stroke="#72a0a5" stroke-opacity=".34" stroke-width="2"/>
+  <g clip-path="url(#round)">
+    <path d="M0 140H620M0 260H620M0 380H620M0 500H620M130 0V620M250 0V620M370 0V620M490 0V620" fill="none" stroke="#9ec0bb" stroke-opacity=".085"/>
+    <circle cx="154" cy="160" r="120" fill="url(#sunshine)"/>
+    <circle cx="154" cy="160" r="49" fill="#ffd17a"/>
+    <circle cx="154" cy="160" r="63" fill="none" stroke="#ffd17a" stroke-opacity=".45" stroke-width="2"/>
+    <path d="M317 424l100-131 76 92 40-49 100 115v90H307Z" fill="#284d57"/>
+    <path d="M371 424l46-62 36 43 16-19 65 66-107 38Z" fill="#376a70"/>
+    <path d="M398 317l19-24 22 27-20-7-9 7Z" fill="#b2d7d0" opacity=".7"/>
+    <path d="M0 443c76-24 148-19 220-1 62 15 113 13 173-1 79-19 149-10 227 10v175H0Z" fill="url(#sea)"/>
+    <path d="M0 470c79-22 151-17 224 0 60 14 112 12 172-2 75-18 148-11 224 10" fill="none" stroke="#9df1e2" stroke-opacity=".7" stroke-width="3"/>
+    <path d="M58 512c37-8 73-8 110 0m45 17c34-7 67-7 100 0m35-17c36-7 72-7 108 0m21 30c27-4 54-4 80 0" fill="none" stroke="#a6f4e4" stroke-opacity=".45" stroke-width="3" stroke-linecap="round"/>
+    <path d="M363 210c-19 0-33-13-33-30 0-16 13-29 30-30 8-30 34-48 63-43 24 3 40 18 47 38 21-2 38 13 38 33 0 18-15 32-35 32Z" fill="#d9efea"/>
+    <path d="M357 212h119" stroke="#a5d2d0" stroke-width="3" stroke-linecap="round"/>
+  </g>
+</svg>

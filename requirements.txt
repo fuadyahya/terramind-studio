@@ -1,0 +1,41 @@
+# TerraMind AI Content Factory — runtime dependencies
+#
+# The agent/pipeline core is Python standard library only. These are the
+# third-party packages the SCREENING ROOM website and the renderer need.
+# Versions are pinned to what the delivery was validated against
+# (Python 3.11, Ubuntu 22.04 / WSL2).
+#
+# Install:
+#   python3 -m venv .venv && source .venv/bin/activate
+#   pip install --upgrade pip
+#   pip install -r requirements.txt
+#
+# Non-Python requirements (installed by scripts/bootstrap_ubuntu.sh):
+#   ffmpeg + ffprobe  — encoding and independent probing of the master MP4
+#                       (sudo apt-get install -y ffmpeg)
+#   pocket-tts        — real narration. Installed from PyPI:
+#                       pip install pocket-tts==0.2.2
+#                       It also downloads a voice model on first use, so the
+#                       first production run needs outbound access.
+#                       Verify with: pocket-tts --help
+#
+# Credentials (never in this file, never committed — see .env.example):
+#   DEPLOY_API_KEY    required for a production LLM call
+#   DEPLOY_BASE_URL   optional override (default https://api-cdn.deploy.com/api/v1)
+#   DEPLOY_MODEL      optional override (default deepseek-ai/deepseek-v4.1-flash-1017)
+
+# Screening Room website: production/water/site.py
+Flask==3.1.3
+
+# Water renderer + TerraMind V2.1 creative validator: PIL frame assembly
+pillow==12.3.0
+
+# Optional: PDF full-text retrieval (integrations/full_text_retriever.py).
+# Without it, PDF sources are catalogued from metadata only.
+pypdf==7.1.1
+
+# Optional: a bundled ffmpeg fallback for hosts without the system package.
+# The readiness check prefers ffmpeg/ffprobe on PATH.
+imageio-ffmpeg==0.8.1
+
+# For the development and test toolchain, see requirements-dev.txt.

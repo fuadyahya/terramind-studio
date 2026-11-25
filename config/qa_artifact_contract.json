@@ -1,0 +1,677 @@
+{
+  "schema": "terramind.artifact_contract/1",
+  "version": 1,
+  "status": "documentation-and-validation-only",
+  "baseline_commit": "b62e758a22cc2534dca97763afcad665aa8f2fb2",
+  "authored": "2026-11-17",
+  "scope": "Documents the artifacts the 12-stage TerraMind production pipeline actually produces, as verified against the baseline source code. This file does not change any production or P0 behavior.",
+  "confidence_labels": {
+    "CONFIRMED": "Directly supported by inspected implementation at the baseline commit.",
+    "INFERRED": "Reasonable interpretation of the implementation, not directly guaranteed by code.",
+    "UNKNOWN": "Cannot be established from the repository."
+  },
+  "mode_definitions": {
+    "demo": {
+      "description": "Built-in canned agents; no LLM calls, no audio synthesis, no FFmpeg. Selected with studio.py run --demo.",
+      "runner": "StudioDirector(demo=True) via studio.py; llm=None",
+      "audio_behavior": "Audio engine is never invoked; voice plan is saved with tts_status SKIPPED_DEMO_MODE; 07_audio_report.json is absent; audio/ directory is absent.",
+      "evidence": "core/director.py:718-719 (demo short-circuit), core/director.py:735 (tts_status SKIPPED_DEMO_MODE), core/director.py:449-450 (demo team), tests/test_pipeline_acceptance.py:38 (EXPECTED_STAGES)"
+    },
+    "production": {
+      "description": "LLM-backed agents (llm.provider from config/settings.json, e.g. hybrid -> HybridLLMClient); audio production enabled when audio.enabled in settings.",
+      "runner": "StudioDirector(demo=False) via studio.py run --topic ...",
+      "audio_behavior": "AudioEngine.run_full_pipeline runs; on any engine exception the pipeline continues with 07_audio_report.json failure_stage=audio_engine and QC BLOCKED blocks publication.",
+      "evidence": "core/director.py:449-450, core/director.py:720-864, config/settings.json (audio.enabled=true, llm.provider=hybrid)"
+    }
+  },
+  "roster": [
+    {"order": 1, "stage_id": "manager", "agent": "StudioManager", "evidence": "agents/director.py:4, core/director.py:610"},
+    {"order": 2, "stage_id": "scout", "agent": "TrendScout", "evidence": "agents/trend_scout.py:4, core/director.py:618"},
+    {"order": 3, "stage_id": "research", "agent": "Researcher", "evidence": "agents/researcher.py:11, core/director.py:632"},
+    {"order": 4, "stage_id": "fact_check", "agent": "FactChecker", "evidence": "agents/fact_checker.py:9, core/director.py:639"},
+    {"order": 5, "stage_id": "script", "agent": "Scriptwriter", "evidence": "agents/scriptwriter.py:152, core/director.py:677"},
+    {"order": 6, "stage_id": "storyboard", "agent": "CreativeDirector", "evidence": "agents/creative_director.py:5, core/director.py:697"},
+    {"order": 7, "stage_id": "animation", "agent": "Animator", "evidence": "agents/animator.py:4, core/director.py:711"},
+    {"order": 8, "stage_id": "voice", "agent": "VoiceDirector", "evidence": "agents/voice_director.py:4, core/director.py:717"},
+    {"order": 9, "stage_id": "editor", "agent": "VideoEditor", "evidence": "agents/editor.py:5, core/director.py:880"},
+    {"order": 10, "stage_id": "quality", "agent": "QualityController", "evidence": "agents/quality_controller.py:4, core/director.py:897"},
+    {"order": 11, "stage_id": "publisher", "agent": "Publisher", "evidence": "agents/publisher.py:4, core/director.py:943"},
+    {"order": 12, "stage_id": "analyst", "agent": "GrowthAnalyst", "evidence": "agents/analyst.py:4, core/director.py:955"}
+  ],
+  "cross_check_semantics": {
+    "scope_note": "These terms describe artifact-level findings this contract defines and detects. They are NOT new P0 verdicts and do not change terramind.qa/1, scripts/qa_report.py, or scripts/diagnose.py.",
+    "contract_violation": "A non-conformance of the artifacts themselves to this contract: a missing required artifact, a contradictory artifact pair, or an unparseable structure. Artifact-level finding; not, by itself, a P0 verdict.",
+    "pipeline_qa_verdict": "PASS | FAIL | INCOMPLETE, assigned solely by terramind.qa/1 under the unchanged P0 policy (INCOMPLETE = evidence missing/malformed/partial/inconclusive; FAIL = a demonstrated failure; PASS = suite/gates evidence present and internally consistent per P0). This contract does not alter that policy; mapping contract violations onto P0 verdicts is a separate-review (P1.5) question.",
+    "INCONSISTENT": "Contract finding: all required artifacts are present, but their contents are mutually contradictory (e.g., quality_status != quality_report.status; handoff counters disagree with statuses; narration.txt mismatch). Not a P0 status string.",
+    "INCOMPLETE": "Contract finding: a required artifact (or required structure) is absent or unparseable, so the run cannot be fully assessed (e.g., CC15). Conceptually aligned with, but not enforced by, P0's INCOMPLETE.",
+    "mismatch_rule": "When a rule says INCONSISTENT, the failure action must also say INCONSISTENT (or name the aligned verdict explicitly, e.g. 'INCOMPLETE at best, never PASS' as in CC1/CC15). Mixed or contradictory terminology within one cross-check is a contract defect."
+  },
+  "presence_semantics": {
+    "complete_run": "Guaranteed present when the pipeline reaches terminal state complete (package_index.json written).",
+    "any_execution": "Present as soon as the run starts, even if it aborts before the first stage.",
+    "terminal_success": "Present only in terminal state complete.",
+    "terminal_failure": "Present only in terminal state failed."
+  },
+  "artifacts": [
+    {
+      "artifact_id": "studio_brief",
+      "producer_stage": "manager",
+      "base": "job_dir",
+      "relative_path": "00_studio_brief.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["production_goal", "selected_pillar", "audience", "creative_principle", "handoff_notes"],
+        "optional_keys": [],
+        "notes": "Agent-specific extra keys may be present (UNKNOWN set). production_goal, creative_principle and handoff_notes are deterministic rewrite outputs of _lock_manager_brief() preserving the user topic."
+      },
+      "minimum_validation": "HandoffValidator: five non-empty required fields (core/handoff_validator.py:231-243). Director re-locks topic via _lock_manager_brief() before save.",
+      "consumers": ["scout", "all downstream stage payloads (in memory)", "human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:610-614 (stage + _save at :612), core/director.py:113-141 (_lock_manager_brief), core/handoff_validator.py:231-243"
+    },
+    {
+      "artifact_id": "idea",
+      "producer_stage": "scout",
+      "base": "job_dir",
+      "relative_path": "01_idea.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["topic", "working_title", "content_angle", "opening_hook", "audience_question"],
+        "optional_keys": [],
+        "notes": "When a seed topic is provided, the director pins scout['topic'] to it after validation (core/director.py:622-626)."
+      },
+      "minimum_validation": "HandoffValidator: required fields + requested-topic overlap ratio >= 0.5 on content tokens (core/handoff_validator.py:244-264).",
+      "consumers": ["research", "fact_check", "script", "storyboard", "analyst"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:618-627 (_save at :626), core/handoff_validator.py:244-264"
+    },
+    {
+      "artifact_id": "research",
+      "producer_stage": "research",
+      "base": "job_dir",
+      "relative_path": "02_research.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["research_question", "key_claims"],
+        "optional_keys": ["source_status", "sources", "evidence"],
+        "notes": "key_claims must be a non-empty list. source_status values: 'verified' or other (warning-only in validator; hard-enforced later by the quality-control enforced_blockers)."
+      },
+      "minimum_validation": "HandoffValidator: non-empty research_question, non-empty key_claims list, topic-overlap issue if no recognizable topic keywords; source_status != 'verified' yields WARNING (core/handoff_validator.py:265-301).",
+      "consumers": ["fact_check", "script", "quality"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:632-635 (_save at :633), core/handoff_validator.py:265-301; QC reads research.source_status at core/director.py:908-909"
+    },
+    {
+      "artifact_id": "fact_check",
+      "producer_stage": "fact_check",
+      "base": "job_dir",
+      "relative_path": "03_fact_check.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["verdict", "claim_assessments", "evidence_assessments", "issues", "safe_wording", "claims_that_must_not_be_used", "source_review_required"],
+        "optional_keys": [],
+        "notes": "verdict must be one of PASS_WITH_SOURCES | NEEDS_HUMAN_SOURCE_REVIEW | NEEDS_REVISION. The four *_assessments/issues/safe_wording/must_not_be_used fields must be JSON lists."
+      },
+      "minimum_validation": "HandoffValidator: verdict enum + five list-typed fields + source_review_required presence (core/handoff_validator.py:302-329). Director business gate AFTER validation: NEEDS_REVISION or unknown verdict -> RuntimeError before the script stage; NEEDS_HUMAN_SOURCE_REVIEW -> logged warning, run continues (core/director.py:653-672).",
+      "consumers": ["script", "quality", "human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:639-645 (_save at :644), core/director.py:653-672 (verdict gate), core/handoff_validator.py:302-329"
+    },
+    {
+      "artifact_id": "script",
+      "producer_stage": "script",
+      "base": "job_dir",
+      "relative_path": "04_script.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["title", "narration"],
+        "optional_keys": ["measured_word_count", "target_word_range", "word_count_in_range", "claims", "unresolved_claims"],
+        "notes": "Director injects measured_word_count (int), target_word_range ([min, max]), word_count_in_range (bool) into the object before save (core/director.py:678-685)."
+      },
+      "minimum_validation": "HandoffValidator: title and narration non-empty; narration must clear the requested-topic overlap check; UNRESOLVED-claim leakage guard enforced inside Scriptwriter/handoff validation chain (agents/scriptwriter.py, core/handoff_validator.py:330-478).",
+      "consumers": ["storyboard", "voice", "editor", "quality", "publisher", "analyst", "narration.txt"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:677-690 (_save at :690), core/handoff_validator.py:330-478"
+    },
+    {
+      "artifact_id": "narration_txt",
+      "producer_stage": "script",
+      "base": "job_dir",
+      "relative_path": "narration.txt",
+      "format": "text",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "text",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Exactly the script narration followed by a single trailing newline (script_text + '\\n'). Must equal 04_script.json .narration."
+      },
+      "minimum_validation": "None (in-pipeline). Cross-check: content == script.narration + trailing newline.",
+      "consumers": ["human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:691"
+    },
+    {
+      "artifact_id": "storyboard",
+      "producer_stage": "storyboard",
+      "base": "job_dir",
+      "relative_path": "05_storyboard.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["scenes"],
+        "optional_keys": ["schema_issues"],
+        "notes": "scenes is a non-empty list; each scene carries narration_segment (string) and duration_seconds (number). schema_issues, when present, is surfaced by the validator as warnings."
+      },
+      "minimum_validation": "HandoffValidator: scenes non-empty; normalized concatenation of scene narration_segment values must EQUAL the normalized script narration exactly; schema_issues -> warnings (core/handoff_validator.py:479-506).",
+      "consumers": ["animation", "voice", "editor", "quality", "subtitles_draft.srt"],
+      "overwrite_behavior": "rewritten-if-audio-measured",
+      "evidence": "CONFIRMED core/director.py:697-705 (initial _save at :705), core/director.py:860-870 + 865 (refit re-save when audio QC measured a duration), core/handoff_validator.py:479-506"
+    },
+    {
+      "artifact_id": "animation_plan",
+      "producer_stage": "animation",
+      "base": "job_dir",
+      "relative_path": "06_animation_plan.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["scene_count", "scene_asset_plan"],
+        "optional_keys": [],
+        "notes": "scene_count must equal len(storyboard.scenes); scene_asset_plan must cover every scene."
+      },
+      "minimum_validation": "HandoffValidator: scene_count == len(scenes); len(scene_asset_plan) == len(scenes) (core/handoff_validator.py:507-520).",
+      "consumers": ["quality"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:711-714 (_save at :712), core/handoff_validator.py:507-520"
+    },
+    {
+      "artifact_id": "voiceover_txt",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "voiceover.txt",
+      "format": "text",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "text",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Exactly the voice plan spoken_text followed by a single trailing newline. Spoken text must equal the normalized script narration (validator-enforced)."
+      },
+      "minimum_validation": "None (in-pipeline). Upstream invariant: voice.spoken_text == script narration (core/handoff_validator.py:521-531).",
+      "consumers": ["human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:724"
+    },
+    {
+      "artifact_id": "voice_plan",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "07_voice_plan.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["spoken_text", "tts_status"],
+        "optional_keys": [],
+        "notes": "tts_status: demo -> SKIPPED_DEMO_MODE; production -> one of AUDIO_GENERATED_AND_QC_PASSED | AUDIO_DISABLED_BY_CONFIG | AUDIO_ENGINE_EXCEPTION | AUDIO_GENERATION_OR_QC_FAILED. tts_status is set by the director after the audio block, before this file is saved."
+      },
+      "minimum_validation": "HandoffValidator: spoken_text non-empty and equal to normalized script narration (core/handoff_validator.py:521-531). tts_status values are not validated in-pipeline (UNKNOWN set -> warnings only).",
+      "consumers": ["editor", "quality"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:717-733 (voice stage + voiceover.txt), core/director.py:872 (_save AFTER the audio block), core/director.py:735, 844-851 (tts_status)"
+    },
+    {
+      "artifact_id": "audio_report",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "07_audio_report.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["episode_id", "stages", "success", "quality_passed"],
+        "optional_keys": ["final_wav", "final_mp3", "failure_stage", "error", "pipeline_duration_s", "voice", "language"],
+        "notes": "stages carries generation, normalisation, mp3_conversion and quality_check blocks; quality_check.duration_s (float, seconds) is consumed by the storyboard duration refit; final_wav/final_mp3 paths point at audio/ artifacts. Absent entirely in demo mode (by design)."
+      },
+      "minimum_validation": "Director: report must be a dict (TypeError otherwise); audio_generated requires success AND quality_passed AND existing non-zero final_wav/final_mp3 (core/director.py:822-845). Engine writes failure reports rather than raising (integrations/audio_engine.py:712-917).",
+      "consumers": ["editor", "quality", "storyboard refit", "package_index"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:820-829 (exception path builds failure report, _save at :829), core/director.py:834-845, integrations/audio_engine.py:712, 901-917 (final fields incl. duration_s at :889-902, 619-641)"
+    },
+    {
+      "artifact_id": "audio_preprocessed_txt",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "audio/narration_preprocessed.txt",
+      "format": "text",
+      "required": false,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "text",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Text preprocessing output of the audio engine. Present only if the engine was invoked and reached stage 1."
+      },
+      "minimum_validation": "None (in-pipeline).",
+      "consumers": ["audio engine (TTS input)"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED integrations/audio_engine.py:763"
+    },
+    {
+      "artifact_id": "audio_raw_wav",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "audio/narration_raw.wav",
+      "format": "binary-wav",
+      "required": false,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "binary",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Raw TTS output before normalisation. Present only if generation ran."
+      },
+      "minimum_validation": "None directly; superseded by normalisation quality checks.",
+      "consumers": ["audio engine (normalisation input)"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED integrations/audio_engine.py:767-770"
+    },
+    {
+      "artifact_id": "audio_wav",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "audio/narration.wav",
+      "format": "binary-wav",
+      "required": false,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "binary",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Loudness-normalised final WAV (final_wav in audio metadata). Optional: audio may fail in production without failing the run (QC BLOCKED path), and the demo mode never produces it."
+      },
+      "minimum_validation": "AudioEngine quality_check: duration in target bounds, LUFS target, true peak, clipping/silence detection (integrations/audio_engine.py:562-700).",
+      "consumers": ["audio quality check (in engine)", "audio_mp3 conversion (in engine)"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED integrations/audio_engine.py:796-807, 856-905; existence+nonzero-size checked by director at core/director.py:834-845"
+    },
+    {
+      "artifact_id": "audio_mp3",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "audio/narration.mp3",
+      "format": "binary-mp3",
+      "required": false,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "binary",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "Final MP3 referenced by package_index.voiceover_audio_path and passed to the editor as voiceover_audio_path. Optional for the same reasons as audio_wav."
+      },
+      "minimum_validation": "Existence + non-zero size checked by director (core/director.py:834-845) and by engine after conversion (integrations/audio_engine.py:817-830).",
+      "consumers": ["editor", "package_index", "audio quality check (in engine)"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED integrations/audio_engine.py:818-830, 902; core/director.py:834-845, 880-889"
+    },
+    {
+      "artifact_id": "audio_metadata_json",
+      "producer_stage": "voice",
+      "base": "job_dir",
+      "relative_path": "audio/audio_metadata.json",
+      "format": "json",
+      "required": false,
+      "presence": "complete_run",
+      "applicable_modes": ["production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["episode_id", "stages", "success"],
+        "optional_keys": ["final_wav", "final_mp3", "quality_passed", "error", "pipeline_duration_s"],
+        "notes": "Written by the engine on every engine-level terminal path including failures. May be absent if the engine itself raised before its first save (director then records failure_stage=audio_engine)."
+      },
+      "minimum_validation": "None beyond engine-internal consistency.",
+      "consumers": ["human debugging", "audio diagnostics"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED integrations/audio_engine.py:787, 817, 844, 874, 917"
+    },
+    {
+      "artifact_id": "edit_plan",
+      "producer_stage": "editor",
+      "base": "job_dir",
+      "relative_path": "08_edit_plan.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["timeline"],
+        "optional_keys": ["timeline_normalization"],
+        "notes": "timeline is a list with exactly one entry per storyboard scene, in scene_number order, matching scene duration_seconds within 1 ms. timeline_normalization.status is CONFLICT or REPAIRED when the deterministic repair ran."
+      },
+      "minimum_validation": "HandoffValidator: strict storyboard<->timeline contract, mapping, order, duplicate and 1 ms duration checks; CONFLICT -> issue (BLOCKED), REPAIRED -> warning (core/handoff_validator.py:532-685).",
+      "consumers": ["quality"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:880-885 (_save at :885), core/handoff_validator.py:532-685"
+    },
+    {
+      "artifact_id": "subtitles_srt",
+      "producer_stage": "editor",
+      "base": "job_dir",
+      "relative_path": "subtitles_draft.srt",
+      "format": "srt",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "text",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "SRT indexed by scene order, cursor at 0.0, minimum 1.0 s per scene, text taken from scene narration_segment. NOT derived from actual audio timing (INFERRED drift)."
+      },
+      "minimum_validation": "None (in-pipeline). Cross-check: one cue per non-empty scene segment, sequential numbering.",
+      "consumers": ["human review", "future render"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:892 (_write_srt call), core/director.py:282-303 (_write_srt)"
+    },
+    {
+      "artifact_id": "quality_report",
+      "producer_stage": "quality",
+      "base": "job_dir",
+      "relative_path": "09_quality_report.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["status", "checks", "blockers", "required_actions", "score_out_of_100", "enforced_blockers", "auto_publish_allowed"],
+        "optional_keys": [],
+        "notes": "status is BLOCKED or APPROVED_FOR_HUMAN_REVIEW (director-normalized). auto_publish_allowed is ALWAYS false (director-injected). enforced_blockers always includes at least: 'A final MP4 has not yet been rendered and checked.' and 'YouTube upload is disabled until credentials and release approval are configured.' plus a demo-audio blocker in demo mode or an unverified-source blocker when research is unverified."
+      },
+      "minimum_validation": "HandoffValidator: status enum, checks dict, blockers list, required_actions list, numeric score (core/handoff_validator.py:686-710). Director overrides status and injects enforced_blockers/auto_publish_allowed AFTER the validator returns (core/director.py:896-938).",
+      "consumers": ["package_index", "human review", "release decision"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:897-938 (_save at :938), core/handoff_validator.py:686-710"
+    },
+    {
+      "artifact_id": "youtube_metadata",
+      "producer_stage": "publisher",
+      "base": "job_dir",
+      "relative_path": "10_youtube_metadata.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["title", "description", "hashtags", "tags", "publication_status"],
+        "optional_keys": [],
+        "notes": "publication_status is ALWAYS 'DRAFT_ONLY_UPLOAD_NOT_CONFIGURED' (director-injected). No upload occurs in any code path."
+      },
+      "minimum_validation": "HandoffValidator: title == script title; description contains normalized narration opening; hashtags/tags non-empty (core/handoff_validator.py:711-738).",
+      "consumers": ["analyst", "package_index", "human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:943-950 (_save at :950), core/handoff_validator.py:711-738"
+    },
+    {
+      "artifact_id": "analytics_plan",
+      "producer_stage": "analyst",
+      "base": "job_dir",
+      "relative_path": "11_analytics_plan.json",
+      "format": "json",
+      "required": true,
+      "presence": "complete_run",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["success_metrics", "hypotheses", "experiment_ideas", "data_needed_after_publish"],
+        "optional_keys": [],
+        "notes": "All four fields must be non-empty lists."
+      },
+      "minimum_validation": "HandoffValidator: four non-empty list fields (core/handoff_validator.py:739-753).",
+      "consumers": ["package_index", "human review"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:955-956 (_save at :956), core/handoff_validator.py:739-753"
+    },
+    {
+      "artifact_id": "handoff_validation",
+      "producer_stage": "pipeline",
+      "base": "job_dir",
+      "relative_path": "handoff_validation.json",
+      "format": "json",
+      "required": true,
+      "presence": "any_execution",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["topic", "mode", "agent_count", "reports", "warning_count", "blocked_count", "failed_count", "revision_attempt_count", "execution_attempt_count"],
+        "optional_keys": [],
+        "forbidden_as_required": ["passed_count", "validated_count", "invalid_count", "all_agents_executed"],
+        "notes": "Persisted structure. passed_count / validated_count / invalid_count / all_agents_* exist ONLY in package_index.json's embedded handoff_validation summary and in memory, never in this file. Reports carry {stage, topic, status, issues[], warnings[], revision_attempts}; execution_attempts ONLY on FAILED reports; initial_validation ONLY on revised-then-blocked reports; topic_overlap on scout/research/script when applicable. Statuses: PASS | WARNING | BLOCKED | FAILED. On a failed run, reports are a PREFIX of the 12-stage roster (stages execute strictly sequentially and the first abort stops the pipeline). mode is 'demo' or the llm.provider string (e.g. 'hybrid')."
+      },
+      "minimum_validation": "None in-pipeline (self-written). External re-validation: scripts/qa_report.py gates_from_handoff (P0) checks types, ranges, duplicates, derived-vs-declared counters and roster completeness; scripts/diagnose.py validates before any comparison.",
+      "consumers": ["scripts/diagnose.py", "scripts/qa_report.py", "human review"],
+      "overwrite_behavior": "rewritten-each-stage",
+      "evidence": "CONFIRMED core/director.py:537-546 (validation_artifact), core/director.py:561-570 (_save call), core/director.py:306-414 (report shapes), tests/test_pipeline_acceptance.py:99-146 (schema contract)"
+    },
+    {
+      "artifact_id": "package_index",
+      "producer_stage": "pipeline",
+      "base": "job_dir",
+      "relative_path": "package_index.json",
+      "format": "json",
+      "required": true,
+      "presence": "terminal_success",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["job_id", "episode_id", "created_at_utc", "topic", "pillar", "mode", "status", "quality_status", "handoff_validation", "duration_seconds", "processing_duration_seconds", "video_rendered", "voiceover_generated", "youtube_uploaded", "job_directory", "next_actions"],
+        "optional_keys": ["duration_source", "voiceover_audio_path", "audio_quality_passed", "next_actions"],
+        "notes": "Terminal completion marker. status: demo -> DEMO_PACKAGE_CREATED_NOT_A_FINISHED_VIDEO; production -> DRAFT_READY_FOR_HUMAN_REVIEW, or BLOCKED when QC is BLOCKED. quality_status mirrors 09_quality_report.json .status. handoff_validation here is a SUMMARY (agent_count, passed_count, warning_count, blocked_count, validated_count, invalid_count, revision_attempt_count, all_agents_executed, all_agents_validated, all_handoffs_passed) -- richer than the persisted handoff_validation.json. video_rendered and youtube_uploaded are ALWAYS false."
+      },
+      "minimum_validation": "None in-pipeline beyond blocker bookkeeping. studio.py exits 0 only for DRAFT_READY_FOR_REVIEW | DRAFT_READY_FOR_HUMAN_REVIEW | DEMO_* statuses.",
+      "consumers": ["studio.py (exit code)", "human review", "release decision"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:1006-1056 (content + _save at :1056), core/director.py:1062-1079 (DB completion + publishing drafts), studio.py:92-101 (exit statuses)"
+    },
+    {
+      "artifact_id": "error_json",
+      "producer_stage": "pipeline",
+      "base": "job_dir",
+      "relative_path": "error.json",
+      "format": "json",
+      "required": true,
+      "presence": "terminal_failure",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "object",
+        "required_keys": ["job_id", "episode_id", "status", "error", "error_type", "handoff_validation", "duration_seconds", "processing_duration_seconds", "job_directory", "log_file"],
+        "optional_keys": [],
+        "notes": "Terminal failure marker. status is always 'FAILED'. error_type is the escaping exception class (almost always RuntimeError: agent failures are wrapped in _AgentExecutionError -> RuntimeError at director.py:515-531 and agent-execution failure text carries the original error_type, e.g. LLMTruncatedError). Embedded handoff_validation is a snapshot copy of the standalone file: {reports[], warning_count, blocked_count, failed_count, execution_attempt_count, revision_attempt_count} (no agent_count)."
+      },
+      "minimum_validation": "None in-pipeline. scripts/diagnose.py validates (root type, counter ranges, report shapes) before any classification; embedded vs standalone handoff cross-check recommended in P1 (see cross_checks).",
+      "consumers": ["scripts/diagnose.py", "scripts/qa_report.py", "human debugging"],
+      "overwrite_behavior": "write-once",
+      "evidence": "CONFIRMED core/director.py:1080-1117 (except Exception at :1080, _save at :1117), core/director.py:1086-1104 (embedded handoff snapshot)"
+    },
+    {
+      "artifact_id": "job_log",
+      "producer_stage": "pipeline",
+      "base": "root",
+      "relative_path": "logs/<job_id>.log",
+      "format": "text-log",
+      "required": true,
+      "presence": "any_execution",
+      "applicable_modes": ["demo", "production"],
+      "expected_structure": {
+        "type": "text",
+        "required_keys": [],
+        "optional_keys": [],
+        "notes": "One line per record: '%(asctime)s | LEVEL | message'. Contains stage completion INFO lines, handoff validation ERROR lines ('Handoff blocked at stage ...'), failure traceback (logger.exception('Job failed')) and audio engine exception details when applicable. Stem must equal job_id for asociation with the job directory (scripts/diagnose.py)."
+      },
+      "minimum_validation": "None (in-pipeline). diagnose.py tails the last 400 lines; log<->job association requires unique match or is refused (none/ambiguous).",
+      "consumers": ["scripts/diagnose.py", "human debugging"],
+      "overwrite_behavior": "write-once per job_id",
+      "evidence": "CONFIRMED core/director.py:433-443 (FileHandler setup), core/director.py:1122-1124 (finally: removeHandler), diagnose association rules in scripts/diagnose.py"
+    }
+  ],
+  "completion_markers": {
+    "success": ["package_index.json"],
+    "semantics": "Exactly one terminal marker is written per run: package_index.json (success) or error.json (failure). Their simultaneous presence is a contract violation and must fail closed (INCOMPLETE, never PASS).",
+    "evidence": "CONFIRMED core/director.py:1056 (success-only), core/director.py:1117 (exception-only)"
+  },
+  "failure_markers": {
+    "failure": ["error.json"],
+    "semantics": "Written only from the top-level except handler. Absent on success; present on any exception that escapes the agent/gate chain. A run killed outright (SIGKILL, power loss) leaves NO marker: terminal state is UNKNOWN.",
+    "evidence": "CONFIRMED core/director.py:1080-1117; UNKNOWN run-kill behaviour (no handler)"
+  },
+  "markers_mutually_exclusive": true,
+  "external_records": [
+    {"name": "production_jobs", "location": "database/terramind.db (settings database.path)", "producer": "DatabaseManager.start_job/complete_job/fail_job (database/manager.py:start_job, complete_job:201, fail_job:226)", "consumers": ["studio.py status", "dashboards"], "required": false, "applicable_modes": ["demo", "production"], "presence": "optional (database.enabled=false in tests)", "confidence": "CONFIRMED (code); UNKNOWN (actual rows, no live DB inspected)"},
+    {"name": "agent_executions", "location": "database/terramind.db", "producer": "_persist_agent_metrics after every stage (core/director.py:39-107)", "consumers": ["usage analytics"], "required": false, "applicable_modes": ["demo", "production"], "presence": "optional", "confidence": "CONFIRMED (code)"},
+    {"name": "model_usage", "location": "database/terramind.db", "producer": "DatabaseManager model usage logging (schema.py:72)", "consumers": ["cost tracking"], "required": false, "applicable_modes": ["demo", "production"], "presence": "optional", "confidence": "CONFIRMED (schema); UNKNOWN (call sites verified only partially)"},
+    {"name": "publishing_records (drafts)", "location": "database/terramind.db", "producer": "create_publishing_drafts on success path (core/director.py:1068-1079, database/manager.py:276)", "consumers": ["publishing workflow (disabled)"], "required": false, "applicable_modes": ["demo", "production"], "presence": "optional, success-path only", "confidence": "CONFIRMED (code)"},
+    {"name": "audio_productions", "location": "database/terramind.db", "producer": "schema.py:148 (table exists)", "consumers": ["audio analytics"], "required": false, "applicable_modes": ["production"], "presence": "optional", "confidence": "CONFIRMED (schema); UNKNOWN (writer not found in inspected code)"},
+    {"name": "episodes / topics / platform_status / analytics_records", "location": "database/terramind.db", "producer": "schema.py:15,27,105,114", "consumers": ["catalog", "status"], "required": false, "applicable_modes": ["demo", "production"], "presence": "optional", "confidence": "CONFIRMED (schema); UNKNOWN (population)"}
+  ],
+  "mode_differences": [
+    {"path": "07_audio_report.json", "demo": "absent by design (audio engine never invoked; tts_status SKIPPED_DEMO_MODE)", "production": "always written (engine success or failure path)", "evidence": "core/director.py:729-735, 820-829"},
+    {"path": "audio/", "demo": "absent (no audio/ directory is created)", "production": "created only when audio production runs; contents: narration_preprocessed.txt, narration_raw.wav, narration.wav, narration.mp3, audio_metadata.json (engine stages)", "evidence": "core/director.py:732, integrations/audio_engine.py:741-763, 767, 796-818, 901-917"},
+    {"path": "07_voice_plan.json tts_status", "demo": "SKIPPED_DEMO_MODE", "production": "AUDIO_GENERATED_AND_QC_PASSED | AUDIO_DISABLED_BY_CONFIG | AUDIO_ENGINE_EXCEPTION | AUDIO_GENERATION_OR_QC_FAILED", "evidence": "core/director.py:735, 844-851"},
+    {"path": "09_quality_report.json enforced_blockers", "demo": "includes 'Audio generation was skipped because this is a demo run.'", "production": "includes 'Voiceover audio was not generated...' blocker only when audio_generated is false", "evidence": "core/director.py:913-925"},
+    {"path": "handoff_validation.json mode", "demo": "'demo'", "production": "llm.provider string, e.g. 'hybrid'", "evidence": "core/director.py:539"},
+    {"path": "package_index.json status", "demo": "DEMO_PACKAGE_CREATED_NOT_A_FINISHED_VIDEO", "production": "DRAFT_READY_FOR_HUMAN_REVIEW or BLOCKED (when QC blocked)", "evidence": "core/director.py:1008-1018"}
+  ],
+  "distribution_unchecked": [
+    "No artifact records the producing git commit or branch (CONFIRMED absence).",
+    "No artifact records per-file content hashes (CONFIRMED absence).",
+    "No run manifest exists (CONFIRMED absence).",
+    "package_index.json carries created_at_utc but no run start time (CONFIRMED; start time appears only in DB production_jobs.created_at).",
+    "job_id has second precision and no nonce (CONFIRMED core/utils.py:15-17)."
+  ],
+  "cross_checks": [
+    {"id": "CC1", "rule": "Mode-aware. production: package_index.status == 'BLOCKED' iff 09_quality_report.status == 'BLOCKED'; otherwise package_index.status == 'DRAFT_READY_FOR_HUMAN_REVIEW'. demo: package_index.status is ALWAYS 'DEMO_PACKAGE_CREATED_NOT_A_FINISHED_VIDEO' regardless of QC status (CONFIRMED core/director.py:1007-1013). In BOTH modes package_index.quality_status == 09_quality_report.status (CONFIRMED core/director.py:1015), and quality_status is the only mode-agnostic link between the package record and the QC outcome; a demo run with QC BLOCKED is conformant with quality_status == 'BLOCKED'.", "failure": "mismatch between quality_status and quality_report.status, or (production) status != 'BLOCKED' while QC is 'BLOCKED', or (demo) status != 'DEMO_PACKAGE_CREATED_NOT_A_FINISHED_VIDEO' => contract violation (artifacts mutually contradictory); from a release standpoint at best INCOMPLETE, never a clean PASS"},
+    {"id": "CC2", "rule": "quality_report.auto_publish_allowed == false ALWAYS; quality_report.enforced_blockers is non-empty ALWAYS (>=2 entries in production, >=3 in demo).", "failure": "any other value => contract violation; never PASS"},
+    {"id": "CC3", "rule": "handoff_validation.reports stages are a PREFIX of the 12-stage roster on failure, and exactly the roster on success (strictly sequential execution).", "failure": "non-prefix => INCONSISTENT (artifacts present but stage sequence impossible); never PASS"},
+    {"id": "CC4", "rule": "agent_count == len(reports); warning_count/blocked_count/failed_count equal the derived counts from report statuses; sum(passed+warning+blocked+failed) == 12 on complete runs.", "failure": "mismatch => INCONSISTENT (counters mutually contradictory); never PASS"},
+    {"id": "CC5", "rule": "error.json embedded handoff_validation agrees with the standalone handoff_validation.json (same report stages/statuses, same counters) when both exist.", "failure": "mismatch => INCONSISTENT (artifacts present but contradictory); never PASS"},
+    {"id": "CC6", "rule": "narration.txt == 04_script.json .narration + '\\n'; voiceover.txt == voice_plan .spoken_text + '\\n'; voice_plan.spoken_text (normalized) == script narration (normalized).", "failure": "mismatch => INCONSISTENT (artifacts present but contradictory); never PASS"},
+    {"id": "CC7", "rule": "Exactly one terminal marker exists: package_index.json XOR error.json. Both present => INCONSISTENT (contradictory terminal evidence). Neither present => INCOMPLETE (UNKNOWN terminal state from kill/crash; a missing required marker).", "failure": "both => INCONSISTENT; neither => INCOMPLETE; never PASS"},
+    {"id": "CC8", "rule": "QC BLOCKED is a package-level verdict: even with 12/12 handoff stages PASS, a BLOCKED 09_quality_report.json must surface as blocked for release purposes. It is never a clean pipeline PASS for publication.", "failure": "requires future verdict-semantics review; this contract does not change verdicts"},
+    {"id": "CC9", "rule": "05_storyboard.json may have been written twice (initial + duration refit); the file's final content is authoritative; earlier content is not retained anywhere. Revision is legitimate, not an error.", "failure": "not a failure; record revision via handoff revision_attempts and logs"},
+    {"id": "CC10", "rule": "subtitles_draft.srt cues derive from storyboard scene timings, not measured audio; cue count equals scenes with non-empty narration_segment.", "failure": "mismatch => INCONSISTENT (SRT contradicts storyboard timings); human review required; never PASS for certification"},
+    {"id": "CC11", "rule": "0 < package_index.handoff_validation.agent_count == 12 on complete runs; invalid_count == 0 expected on healthy runs (investigate otherwise).", "failure": "investigation required; never silently PASS"},
+    {"id": "CC12", "rule": "handoff_validation.json MUST NOT be required to carry passed_count (it is absent by design); package_index's embedded summary MAY.", "failure": "tooling requiring passed_count fails closed (INCOMPLETE)"},
+    {"id": "CC13", "rule": "package_index.video_rendered == false and youtube_uploaded == false ALWAYS (P0 safety invariant).", "failure": "contract violation; never release"},
+    {"id": "CC14", "rule": "job_log stem == job_id component of job_directory (outputs/<job_id>_<slug>); logs/<job_id>.log must exist for any executed run.", "failure": "log missing/unassociatable => INCOMPLETE for diagnosis"},
+    {"id": "CC15", "rule": "07_audio_report.json present in production (integrations/audio_engine.py writes it on every terminal path, success or failure). Absent in production => a required artifact is missing => INCOMPLETE for release (artifact absent, so the run cannot be fully assessed); likely causes: engine never ran, file deleted, or a demo-origin directory reused as production. Absent in demo => expected (tts_status == SKIPPED_DEMO_MODE).", "failure": "INCOMPLETE (missing required artifact); never PASS"},
+    {"id": "CC16", "rule": "All artifact paths referenced inside package_index (voiceover_audio_path when audio generated) must resolve inside the job directory and exist with non-zero size.", "failure": "referenced artifact missing or zero-size => INCOMPLETE; reference escaping the job directory => INCONSISTENT; never PASS"}
+  ],
+  "run_isolation": {
+    "job_id_collision": "utc_job_id() has second precision (%Y%m%dT%H%M%SZ) with no nonce (CONFIRMED core/utils.py:15-17). Two runs in the same second with the same topic slug resolve to the SAME job_directory.",
+    "artifact_reuse": "Files from a previous run in a reused directory are silently overwritten stage-by-stage; earlier 05_storyboard.json content is lost; mixed-run evidence is possible.",
+    "partial_directories": "Crashes/SIGKILL between stages leave a directory with a strict PREFIX of artifacts; no cleanup runs; stale directories accumulate (outputs/ gitignored, never committed).",
+    "storyboard_overwrite": "05_storyboard.json is written twice when audio QC measures a duration; only the fitted version survives (CONFIRMED core/director.py:705, 865).",
+    "handoff_rewritten": "handoff_validation.json is rewritten after EVERY stage; pre-failure content is only preserved inside error.json's embedded snapshot (CONFIRMED core/director.py:561-570).",
+    "retention": "No retention or cleanup policy exists; manual operator hygiene required.",
+    "future_protections": [
+      "P1 collectors compute SHA-256 + byte size for every artifact and record them in terramind.runmanifest/1; mixed or reused evidence surfaces as hash/mtime anomalies.",
+      "Manifest compares recorded job_id, job_directory, timestamps, mode and topic; mismatch => refuse certification (INCOMPLETE).",
+      "Manifest never assumes the current git HEAD produced historical artifacts; provenance records verified|unverified|unknown explicitly.",
+      "Future production instrumentation (requires separate authorization): add a random run nonce to job_id or a run_id field written via write_json at run start, and echo it in every artifact envelope.",
+      "Operator guidance (documentation only): never re-issue the same topic within one second; if job_dir already exists and is non-empty, quarantine rather than overwrite.",
+      "Optional future guard: refuse or flag pipeline starts when the target job_directory exists and is non-empty."
+    ]
+  },
+  "run_manifest": {
+    "proposed_schema": "terramind.runmanifest/1",
+    "status": "SPECIFICATION ONLY - NOT IMPLEMENTED AND NOT USED BY ANY CODE PATH",
+    "documentation": "docs/qa/artifact_contract.md section 'Run manifest specification'",
+    "provenance_classes": {
+      "collectible_from_existing_artifacts": [
+        "job_id (error.json/package_index.json/handoff_validation.json + log filename stem)",
+        "episode_id (package_index/error.json)",
+        "mode (handoff_validation.json .mode; package_index.json .mode)",
+        "topic and pillar (package_index.json / handoff_validation.json)",
+        "artifact inventory: presence, byte size, SHA-256, mtime (filesystem)",
+        "stage records: stage, status, issues, warnings, revision_attempts, execution_attempts (handoff_validation.json reports)",
+        "completion markers: package_index.json present/absent, error.json present/absent",
+        "QC outcome: quality_report.status, enforced_blockers, auto_publish_allowed",
+        "log path and existence",
+        "job_directory path and existence",
+        "run end timestamp: package_index.created_at_utc (success) or file mtime (fallback, INFERRED precision)"
+      ],
+      "requires_future_runtime_instrumentation": [
+        "source commit SHA and branch as of pipeline START (currently recoverable only for the generating checkout, not for historical runs)",
+        "worktree dirty flag at pipeline start",
+        "run start timestamp (only derivable approximately from the log's first line, INFERRED)",
+        "random run nonce binding all artifacts of one run",
+        "explicit per-artifact provenance (which agent, which code version)"
+      ],
+      "defaults_when_unknown": [
+        "commit: 'unknown'",
+        "branch: 'unknown'",
+        "worktree_dirty: null (not false)",
+        "provenance_verification: 'unverified'"
+      ]
+    },
+    "provenance_values": ["verified", "unverified", "unknown"],
+    "provenance_rule": "A post-hoc manifest MUST NOT pretend the current git HEAD produced historical artifacts. Provenance is 'verified' only when recorded at run time (future instrumentation) or unambiguously supplied by the operator; otherwise 'unverified' or 'unknown'.",
+    "generation_fields": ["manifest_generated_at_utc", "generator", "provenance_verification"]
+  },
+  "qa_lanes": {
+    "code_qa": {
+      "definition": "Software-level verification: pytest runs, regression suites, JUnit XML. Answers: is the CODE correct?",
+      "inputs": ["pytest exit code / counts", "JUnit XML", "coverage (optional)"],
+      "outputs": ["terramind.qa/1 with suite block only (existing, unchanged)"],
+      "rule": "Code QA never certifies a production run. A green pytest suite says nothing about a content artifact."
+    },
+    "pipeline_qa": {
+      "definition": "Run-scoped verification: stage reports, artifact presence/integrity/hashes, QC result, package completion, provenance. Answers: is THIS RUN valid and safe to release?",
+      "inputs": ["handoff_validation.json", "package_index.json / error.json", "09_quality_report.json", "artifact hashes/sizes", "run provenance"],
+      "outputs": ["terramind.qa/1 with gates/diagnosis/provenance blocks (existing behavior unchanged in P1.1)"],
+      "rule": "Pipeline QA never depends on an unrelated pytest suite. Suite evidence is OPTIONAL corroboration, never a precondition for pipeline validity."
+    },
+    "separation_status": "DOCUMENTED; NOT ENFORCED. terramind.qa/1 today accepts suite-only, gates-only or both without lane tagging. Enforcement requires a separate reviewed change; P1.1 does not modify verdict semantics."
+  }
+}

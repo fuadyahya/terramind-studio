@@ -1,0 +1,96 @@
+{
+  "schema_version": 1,
+  "project": "Curiosity Lab",
+  "reviewed_on": "2026-11-08",
+  "repositories": [
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "url": "https://github.com/ollama/ollama",
+      "role": "Local LLM runtime for Studio Director and content agents",
+      "license": "MIT",
+      "integration": "core-existing",
+      "installation": "Install Ollama as a system service; do not vendor or clone the full source tree.",
+      "hardware": "Run a small quantized model; the Intel UHD 620 is not used for CUDA inference."
+    },
+    {
+      "id": "pocket-tts",
+      "name": "Pocket TTS",
+      "url": "https://github.com/kyutai-labs/pocket-tts",
+      "role": "Local English voiceover generation on CPU",
+      "license": "MIT (code); voice assets have separate licenses",
+      "integration": "optional-ready",
+      "installation": "scripts/install_optional_integrations.sh --tts",
+      "hardware": "Use the CPU-only PyTorch wheel index on Linux to avoid multi-GB CUDA packages. Start with the smaller English model and benchmark on this laptop.",
+      "asset_policy": "Default voice alba is from Kyutai's tts-voices collection and is CC BY 4.0; include attribution in video credits/description. Verify each voice's license before commercial use."
+    },
+    {
+      "id": "mcp-for-blender",
+      "name": "MCP for Blender",
+      "url": "https://github.com/ahujasid/mcp-for-blender",
+      "role": "Optional interactive LLM-to-Blender scene authoring and prototyping",
+      "license": "MIT (code); separate Terms and Conditions/privacy policy",
+      "integration": "manual-opt-in",
+      "installation": "See integrations/README.md; it is not installed by the default bootstrap.",
+      "hardware": "Useful for authoring simple scenes; it does not remove the need for Blender rendering and can increase CPU/RAM load.",
+      "privacy": "Content telemetry is off unless opted in; a minimal anonymous usage record is sent by default. Set DISABLE_TELEMETRY=true when starting its MCP server to disable telemetry entirely."
+    },
+    {
+      "id": "faster-whisper",
+      "name": "faster-whisper",
+      "url": "https://github.com/SYSTRAN/faster-whisper",
+      "role": "Transcribe rendered voiceover to check pronunciation and generate timed subtitle segments",
+      "license": "MIT",
+      "integration": "optional-ready",
+      "installation": "scripts/install_optional_integrations.sh --asr",
+      "hardware": "Use base.en or small.en with device=cpu and compute_type=int8; large models are unnecessary for short English Shorts."
+    },
+    {
+      "id": "google-api-python-client",
+      "name": "Google API Python Client",
+      "url": "https://github.com/googleapis/google-api-python-client",
+      "role": "YouTube Data API upload and channel metadata integration",
+      "license": "Apache-2.0",
+      "integration": "optional-ready",
+      "installation": "scripts/install_optional_integrations.sh --youtube",
+      "hardware": "Light CPU usage; requires a Google Cloud project, YouTube Data API enabled, OAuth consent and credentials.",
+      "notes": "Officially supported by Google but in maintenance mode; suitable for the YouTube Data API sample/upload path."
+    },
+    {
+      "id": "ffmpeg",
+      "name": "FFmpeg",
+      "url": "https://github.com/FFmpeg/FFmpeg",
+      "role": "Video assembly, audio mixing, subtitles, format conversion and final MP4 export",
+      "license": "LGPL-2.1-or-later or GPL depending on build options and linked components",
+      "integration": "core-existing",
+      "installation": "Install the Ubuntu ffmpeg package; do not compile the source repository on this laptop for the first milestone.",
+      "hardware": "Use software H.264 encoding with a low CPU preset and 720x1280 output initially."
+    },
+    {
+      "id": "pydantic-ai",
+      "name": "Pydantic AI",
+      "url": "https://github.com/pydantic/pydantic-ai",
+      "role": "Future option for typed agent outputs, tool calls, validation and model provider switching",
+      "license": "MIT",
+      "integration": "future-evaluation",
+      "installation": "Not installed: the current custom orchestrator is intentionally lightweight. Re-evaluate if agent workflows become more complex."
+    }
+  ],
+  "not_selected_yet": [
+    {
+      "name": "Remotion",
+      "url": "https://github.com/remotion-dev/remotion",
+      "reason": "Programmatic React video framework; overlaps with Blender plus FFmpeg and adds a Node/Chromium rendering stack to a modest laptop. Revisit only for template-driven 2D motion graphics."
+    },
+    {
+      "name": "ComfyUI",
+      "url": "https://github.com/comfyanonymous/ComfyUI",
+      "reason": "Powerful diffusion workflow UI but local image/video generation is not a good fit for Intel UHD 620. Revisit only with cloud GPU or stronger hardware."
+    },
+    {
+      "name": "yt-dlp",
+      "url": "https://github.com/yt-dlp/yt-dlp",
+      "reason": "Not needed for the first production pipeline. Avoid downloading third-party videos as raw material unless usage rights are independently confirmed."
+    }
+  ]
+}
