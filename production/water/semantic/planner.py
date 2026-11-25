@@ -1,0 +1,343 @@
+"""Universal Semantic Visual Planner (Stage 5).
+
+Converts NarrativeSegmentAlignments into validated SceneGraphs using a strict
+semantic resolution ladder (no forced exhaustion or unrelated fallbacks):
+  1. Validated specialized renderer from SemanticAssetRegistry
+  2. Declarative primitive SceneGraph composition
+  3. Explicitly approved neutral explanatory diagram (low-confidence)
+  4. Explicit unresolved status + mandatory human review
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from production.water.semantic.analyzer import analyze_episode_semantics
+from production.water.semantic.asset_registry import SemanticAssetRegistry, get_default_registry
+from production.water.semantic.contracts import EpisodeSemanticPlan, NarrativeSegmentAlignment, SemanticConcept
+from production.water.semantic.scene_graph import (
+    AnimationSpec,
+    ObjectRelationship,
+    SceneCamera,
+    SceneEnvironment,
+    SceneGraph,
+    SceneLabel,
+    SceneObject,
+)
+
+
+def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneObject], list[SceneLabel], str]:
+    """Build domain-independent declarative objects, labels, and camera movement from a SemanticConcept."""
+    ent_types = set(concept.entity_types())
+    actions = set(concept.actions)
+    domain = concept.hierarchy.domain
+    objs: list[SceneObject] = []
+    labels: list[SceneLabel] = []
+    cam_move = "push_in"
+
+    if domain == "biology" or "biological_cell" in ent_types:
+        objs.append(
+            SceneObject(
+                id="primary_chloroplast",
+                primitive="chloroplast",
+                object_type="biological_cell",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                animation=AnimationSpec(type="particle_motion", amplitude=1.0, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
+        cam_move = "zoom_in"
+    elif domain == "history" or "historical_road" in ent_types:
+        objs.append(
+            SceneObject(
+                id="historical_structure",
+                primitive="artifact",
+                object_type="historical_road",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.50),
+                animation=AnimationSpec(type="progressive_reveal", amplitude=1.0, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.73), accent=True))
+        cam_move = "pan_right"
+    elif "structural_bridge" in ent_types or domain == "engineering":
+        objs.append(
+            SceneObject(
+                id="primary_bridge",
+                primitive="bridge",
+                object_type="structural_bridge",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                animation=AnimationSpec(type="oscillation", amplitude=0.6, frequency=1.0),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="load_vector",
+                primitive="arrows",
+                object_type="force_vector",
+                role="indicator",
+                layer=2,
+                position=(0.5, 0.64),
+                relationships=[ObjectRelationship(type="interacting_with", target="primary_bridge", strength=0.4)],
+                animation=AnimationSpec(type="translation", amplitude=0.4, frequency=1.0, direction=(1.0, 0.0)),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.75), accent=True))
+        cam_move = "pan_left"
+    elif "urban_building" in ent_types and "buildings_oscillate_laterally" in actions:
+        objs.append(
+            SceneObject(
+                id="ground_wave",
+                primitive="waves",
+                object_type="seismic_wave",
+                role="secondary",
+                layer=0,
+                position=(0.5, 0.56),
+                animation=AnimationSpec(type="wave_propagation", amplitude=1.2, frequency=1.2),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="urban_skyline",
+                primitive="buildings",
+                object_type="urban_building",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.54),
+                relationships=[ObjectRelationship(type="above", target="ground_wave", strength=0.3)],
+                animation=AnimationSpec(type="oscillation", amplitude=1.3, frequency=1.2),
+            )
+        )
+        labels.append(SceneLabel(text="LATERAL SEISMIC OSCILLATION", position=(0.5, 0.75), accent=True))
+        cam_move = "pan_left"
+    elif "celestial_planet" in ent_types or "satellite" in ent_types or domain == "space":
+        objs.append(
+            SceneObject(
+                id="orbital_system",
+                primitive="celestial_body",
+                object_type="satellite",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.46),
+                animation=AnimationSpec(type="rotation", amplitude=1.0, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
+        cam_move = "tracking"
+    elif "wave_propagation" in actions or "seismic_wave" in ent_types:
+        objs.append(
+            SceneObject(
+                id="wave_front",
+                primitive="waves",
+                object_type="seismic_wave",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                animation=AnimationSpec(type="wave_propagation", amplitude=1.0, frequency=1.1),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="medium_particles",
+                primitive="particles",
+                object_type="physical_object",
+                role="secondary",
+                layer=2,
+                position=(0.5, 0.50),
+                relationships=[ObjectRelationship(type="causing_movement_in", target="wave_front", strength=0.5)],
+                animation=AnimationSpec(type="particle_motion", amplitude=0.9, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.75), accent=True))
+        cam_move = "pan_right"
+    else:
+        # Neutral explanatory concept diagram
+        objs.append(
+            SceneObject(
+                id="concept_flow_nodes",
+                primitive="neutral_nodes",
+                object_type="abstract_concept",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                animation=AnimationSpec(type="progressive_reveal", amplitude=0.8, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.72), accent=False))
+        cam_move = "push_in"
+
+    return objs, labels, cam_move
+
+
+def _audio_cue_for_concept(concept: SemanticConcept) -> str:
+    dom = concept.hierarchy.domain
+    acts = set(concept.actions)
+    if dom == "geophysics":
+        if "fault_rupture_slip" in acts:
+            return "earth_rupture"
+        if "buildings_oscillate_laterally" in acts:
+            return "structural_sway"
+        if "sensor_detection" in acts:
+            return "instrument_ping"
+        return "earth_rumble"
+    if dom in ("energy", "engineering"):
+        return "mechanical_hum"
+    if dom == "space":
+        return "space_resonance"
+    if dom == "history":
+        return "historical_ambience"
+    if dom == "biology":
+        return "organic_pulse"
+    return "ambient_pulse"
+
+
+def plan_segment_scene(
+    alignment: NarrativeSegmentAlignment,
+    registry: SemanticAssetRegistry | None = None,
+    *,
+    prev_asset_id: str | None = None,
+    stage_suffix: str = "",
+) -> tuple[NarrativeSegmentAlignment, SceneGraph]:
+    """Resolve one NarrativeSegmentAlignment into a validated SceneGraph without forced irrelevant fallbacks."""
+    reg = registry or get_default_registry()
+    concept = alignment.primary_concept
+    env = SceneEnvironment(
+        environment_id=concept.spatial_context,
+        domain=concept.hierarchy.domain,
+    )
+
+    # Low-confidence narration -> conservative neutral diagram + mandatory human review
+    if concept.uncertain or concept.confidence < 0.45:
+        objs, labels, cam_move = _compose_declarative_objects(concept)
+        # Force neutral_nodes if uncertain so we never fabricate detailed visuals
+        objs = [
+            SceneObject(
+                id="neutral_concept_diagram",
+                primitive="neutral_nodes",
+                object_type="abstract_concept",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                animation=AnimationSpec(type="progressive_reveal"),
+            )
+        ]
+        alignment.scene_id = f"scene_{alignment.segment_id}_neutral"
+        alignment.selected_assets = ["univ_neutral_diagram"]
+        alignment.visual_relevance_score = round(max(0.35, concept.confidence), 3)
+        alignment.semantic_status = "neutral_fallback"
+        alignment.resolution_strategy = "neutral_diagram"
+        alignment.human_review_required = True
+        alignment.issues.append("Low semantic confidence: using conservative neutral diagram; human review required")
+        sg = SceneGraph(
+            scene_id=alignment.scene_id,
+            segment_id=alignment.segment_id,
+            concept=concept.concept,
+            environment=env,
+            camera=SceneCamera(movement=cam_move),
+            objects=objs,
+            labels=labels,
+            narration=alignment.narration,
+            caption=alignment.caption,
+            start_time=alignment.start_time,
+            end_time=alignment.end_time,
+            audio_cue=_audio_cue_for_concept(concept),
+            resolution_strategy="neutral_diagram",
+            confidence=concept.confidence,
+        )
+        return alignment, sg
+
+    # Step 1: Retrieve ranked compatible assets (excluding consecutive repeat when alternatives exist)
+    matches = reg.retrieve(concept, exclude_ids={prev_asset_id} if prev_asset_id else None, allow_neutral=False, limit=5)
+    if not matches and prev_asset_id:
+        matches = reg.retrieve(concept, allow_neutral=False, limit=5)
+
+    best_spec = next((m for m in matches if m.asset.category == "specialized_renderer" and m.score >= 7.0), None)
+    if best_spec is not None:
+        r_bind = best_spec.asset.renderer_binding or best_spec.asset.asset_id
+        if stage_suffix and prev_asset_id == best_spec.asset.asset_id:
+            r_bind = f"{r_bind}:{stage_suffix}"
+        alignment.scene_id = f"scene_{alignment.segment_id}_{best_spec.asset.asset_id}"
+        alignment.selected_assets = [best_spec.asset.asset_id]
+        alignment.visual_relevance_score = min(1.0, round(best_spec.score / 16.0, 3))
+        alignment.semantic_status = "aligned"
+        alignment.resolution_strategy = "specialized_asset"
+        sg = SceneGraph(
+            scene_id=alignment.scene_id,
+            segment_id=alignment.segment_id,
+            concept=concept.concept,
+            environment=env,
+            camera=SceneCamera(movement="push_in"),
+            objects=[
+                SceneObject(
+                    id=f"bound_{best_spec.asset.asset_id}",
+                    primitive=best_spec.asset.object_type,
+                    object_type=best_spec.asset.object_type,
+                    role="primary",
+                    animation=AnimationSpec(type="oscillation" if "oscillat" in concept.intended_visual_explanation else "progressive_reveal"),
+                )
+            ],
+            specialized_renderer=r_bind,
+            narration=alignment.narration,
+            caption=alignment.caption,
+            start_time=alignment.start_time,
+            end_time=alignment.end_time,
+            audio_cue=_audio_cue_for_concept(concept),
+            resolution_strategy="specialized_asset",
+            confidence=concept.confidence,
+        )
+        return alignment, sg
+
+    # Step 2: Compose directly from validated declarative primitives (generalizes to unseen topics!)
+    objs, labels, cam_move = _compose_declarative_objects(concept)
+    is_neutral = all(o.primitive == "neutral_nodes" for o in objs)
+    template_id = matches[0].asset.asset_id if matches else ("univ_neutral_diagram" if is_neutral else "univ_mechanism_cutaway")
+
+    alignment.scene_id = f"scene_{alignment.segment_id}_{concept.concept[:28]}"
+    alignment.selected_assets = [template_id]
+    alignment.visual_relevance_score = round(0.84 if not is_neutral else 0.58, 3)
+    alignment.semantic_status = "neutral_fallback" if is_neutral else "composed_primitive"
+    alignment.resolution_strategy = "neutral_diagram" if is_neutral else "composed_primitive"
+    if is_neutral:
+        alignment.human_review_required = True
+        alignment.issues.append("Composed with neutral diagram; verify visual specificity in human review")
+
+    sg = SceneGraph(
+        scene_id=alignment.scene_id,
+        segment_id=alignment.segment_id,
+        concept=concept.concept,
+        environment=env,
+        camera=SceneCamera(movement=cam_move),
+        objects=objs,
+        labels=labels,
+        narration=alignment.narration,
+        caption=alignment.caption,
+        start_time=alignment.start_time,
+        end_time=alignment.end_time,
+        audio_cue=_audio_cue_for_concept(concept),
+        resolution_strategy=alignment.resolution_strategy,
+        confidence=concept.confidence,
+    )
+    return alignment, sg
+
+
+def plan_episode_scene_graphs(
+    episode: dict[str, Any],
+    shots: list[dict[str, Any]] | None = None,
+    registry: SemanticAssetRegistry | None = None,
+) -> tuple[EpisodeSemanticPlan, list[SceneGraph]]:
+    """Run full narrative semantic analysis + scene graph planning for an episode."""
+    plan = analyze_episode_semantics(episode, shots=shots)
+    reg = registry or get_default_registry()
+    scene_graphs: list[SceneGraph] = []
+    prev_asset: str | None = None
+    for idx, seg in enumerate(plan.segments):
+        seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}")
+        scene_graphs.append(sg)
+        if seg.selected_assets:
+            prev_asset = seg.selected_assets[0]
+    plan.human_review_required = any(s.human_review_required for s in plan.segments) or plan.overall_confidence < 0.60
+    return plan, scene_graphs

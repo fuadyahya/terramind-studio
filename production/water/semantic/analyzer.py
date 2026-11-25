@@ -1,0 +1,369 @@
+"""Domain-independent narrative semantic analyzer (Stage 1).
+
+Extracts structured concepts, entities, actions, spatial/temporal/causal
+relationships, concept hierarchy, explanation mode, and confidence from any
+narration segment — without restricting to a closed list of topics.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from production.water.semantic.contracts import (
+    CausalRelation,
+    ConceptHierarchy,
+    EpisodeSemanticPlan,
+    NarrativeSegmentAlignment,
+    SemanticConcept,
+    SemanticEntity,
+)
+
+
+# Extensible pattern lexicon: (canonical_entity, kind, role, trigger_terms)
+_ENTITY_LEXICON: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    ("urban_building", "structure", "primary", ("building", "buildings", "skyscraper", "tower", "towers", "city", "skyline", "bridge", "arch")),
+    ("valley", "location", "environment", ("valley", "basin", "canyon", "plain", "hills", "hillside", "mountain")),
+    ("tectonic_fault", "phenomenon", "primary", ("fault", "tectonic", "hypocenter", "epicenter", "plate", "plates", "subduction", "slab", "lithosphere", "crust", "mantle")),
+    ("seismic_wave", "phenomenon", "primary", ("p-wave", "s-wave", "p-waves", "s-waves", "seismic", "rayleigh", "surface wave", "compression", "shear", "tremor", "jolt", "shockwave")),
+    ("seismograph", "machine", "primary", ("seismograph", "borehole", "sensor", "sensors", "station", "stations", "drum", "monitor")),
+    ("early_warning_alert", "machine", "secondary", ("alert", "alerts", "warning", "phone", "smartphone", "broadcast", "detect")),
+    ("water_body", "location", "environment", ("ocean", "sea", "river", "watershed", "aquifer", "water", "droplet", "vapor", "rain", "rainfall", "cloud", "clouds")),
+    ("offshore_platform", "machine", "primary", ("offshore", "platform", "rig", "fpso", "vessel", "subsea", "wellhead", "pipeline", "separator", "turbine")),
+    ("drilling_equipment", "machine", "primary", ("drill", "drilling", "drill bit", "borehole", "mud", "pump", "well")),
+    ("petroleum_reservoir", "location", "primary", ("reservoir", "anticline", "porous", "sandstone", "caprock", "crude", "oil", "gas", "hydrocarbon", "strata", "rock layer")),
+    ("satellite", "celestial_body", "primary", ("satellite", "satellites", "spacecraft", "solar array", "gyroscope", "probe")),
+    ("celestial_planet", "celestial_body", "environment", ("earth", "planet", "orbit", "orbital", "gravity", "space", "vacuum", "atmosphere", "sun", "moon", "star")),
+    ("historical_road", "historical_artifact", "primary", ("roman", "rome", "via appia", "aqueduct", "groma", "basalt", "flagstone", "mortar", "pozzolana", "legion", "empire", "chariot", "catapult", "temple", "pyramid", "cathedral", "medieval", "ancient", "silk road", "printing press")),
+    ("semiconductor_device", "machine", "primary", ("semiconductor", "transistor", "mosfet", "silicon", "wafer", "microchip", "chip", "circuit", "lattice", "doping", "electron", "gate")),
+    ("biological_cell", "organism", "primary", ("leaf", "leaves", "chloroplast", "chlorophyll", "photosynthesis", "sunlight", "glucose", "oxygen", "carbon dioxide", "cell", "membrane", "root", "plant", "neuron", "heart", "blood", "dna", "enzyme")),
+    ("structural_bridge", "structure", "primary", ("suspension", "cable", "truss", "tension", "compression", "beam", "span", "deck", "pier")),
+    ("volcanic_system", "phenomenon", "primary", ("volcano", "magma", "lava", "caldera", "eruption", "ash", "crater", "vent")),
+)
+
+# Action lexicon: (canonical_action, motion_type, trigger_terms)
+_ACTION_LEXICON: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("buildings_oscillate_laterally", "lateral_oscillation", ("sway", "swaying", "oscillat", "shake", "shaking", "tremor", "rocking")),
+    ("fault_rupture_slip", "sudden_slip", ("rupture", "snap", "slip", "give way", "fracture")),
+    ("wave_propagation", "wave_propagation", ("travel", "race", "propagat", "radiat", "pushing and pulling", "shear", "shearing", "compression", "ripple", "rolling")),
+    ("sensor_detection", "signal_recording", ("detect", "record", "measure", "pinpoint", "triangulat", "monitor", "alert", "broadcast")),
+    ("evaporation_condensation", "vertical_transport", ("evaporat", "rise", "rising", "ascend", "condens", "precipitat", "fall", "rain", "cycle", "flow")),
+    ("rotary_drilling", "rotation_and_progression", ("drill", "boring", "penetrat", "extract", "pump", "separat", "refine")),
+    ("orbital_motion", "orbital_revolution", ("orbit", "orbiting", "free-fall", "angular momentum", "spin", "spinning", "gravity", "curve")),
+    ("historical_construction", "progressive_reveal", ("build", "built", "survey", "carve", "pave", "march", "trade", "construct", "invent", "print", "forge")),
+    ("electronic_switching", "particle_motion", ("switch", "conduct", "block", "dope", "doping", "logic", "binary", "charge")),
+    ("biological_conversion", "particle_motion", ("absorb", "convert", "photosynthes", "split", "produce", "transport", "breathe", "circulat")),
+    ("load_distribution", "deformation", ("carry", "support", "distribute", "tension", "compress", "suspend", "anchor")),
+)
+
+_INTENSITY_WORDS = {
+    "violent": "violent",
+    "violently": "violent",
+    "massive": "high",
+    "immense": "high",
+    "rapid": "high",
+    "rapidly": "high",
+    "swift": "high",
+    "gentle": "low",
+    "slowly": "low",
+    "quietly": "low",
+    "subtle": "low",
+}
+
+_CAUSAL_PATTERNS: tuple[tuple[str, str], ...] = (
+    (r"\bbecause\b", "causes"),
+    (r"\bcauses?\b|\btriggers?\b|\bleads? to\b|\bresults? in\b|\bforces?\b", "causes"),
+    (r"\bafter\b|\bfollow(?:s|ing)?\b|\bmoments after\b|\bthen\b", "precedes"),
+    (r"\bbeneath\b|\bunder(?:ground|neath)?\b|\binside\b|\bburied\b", "below"),
+    (r"\babove\b|\bacross\b|\bover\b", "above"),
+    (r"\binto\b|\bconverts? into\b|\bturns? into\b", "transforms_into"),
+)
+
+
+def _slugify(text: str, max_words: int = 4) -> str:
+    words = [w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) >= 3]
+    stop = {"the", "and", "for", "with", "that", "this", "from", "into", "over", "how", "why", "can", "are", "was", "were", "only", "very", "more", "than"}
+    filtered = [w for w in words if w not in stop][:max_words]
+    return "_".join(filtered) if filtered else "general_concept"
+
+
+def _infer_domain_and_mode(topic: str, pillar: str, low_text: str, entities: list[SemanticEntity]) -> tuple[str, str, str, str]:
+    """Return (domain, subdomain, spatial_context, explanation_mode)."""
+    combined = f"{topic} {low_text}".lower()
+    ent_types = {e.canonical_type for e in entities}
+
+    if any(k in combined for k in ("earthquake", "seismic", "p-wave", "s-wave", "seismograph", "hypocenter", "epicenter")):
+        spatial = "urban_valley" if ("urban_building" in ent_types or "valley" in ent_types) else (
+            "seismic_observatory" if "seismograph" in ent_types else "subsurface_crust"
+        )
+        mode = "physical_mechanism" if "seismic_wave" in ent_types else "cinematic_illustration"
+        return "geophysics", "seismology", spatial, mode
+
+    if any(k in combined for k in ("slab pull", "subduction", "spreading ridge", "tectonic plate", "bolt")):
+        return "geophysics", "plate_tectonics", "oceanic_lithosphere", "physical_mechanism"
+
+    if any(k in combined for k in ("reservoir", "anticline", "porous", "caprock", "sandstone")):
+        return "geology", "petroleum_reservoir", "subsurface_geological_cross_section", "scientific_diagram"
+
+    if any(k in combined for k in ("offshore", "fpso", "subsea", "drilling rig", "wellhead", "separator", "oil and gas")):
+        return "energy", "offshore_oil_gas", "marine_industrial_platform", "industrial_process"
+
+    if any(k in combined for k in ("satellite", "orbit", "spacecraft", "angular momentum", "planet", "gravity")):
+        return "space", "orbital_mechanics", "earth_orbital_space", "space_visualization"
+
+    if any(k in combined for k in ("water cycle", "evaporat", "condens", "watershed", "precipitation", "rainfall")):
+        return "science", "hydrology", "ocean_atmosphere_watershed", "physical_mechanism"
+
+    if any(k in combined for k in ("rome", "roman", "ancient", "medieval", "empire", "aqueduct", "silk road", "printing press", "gutenberg", "pyramid", "cathedral", "century", "history")) or pillar.lower() == "history":
+        return "history", _slugify(topic, 2), "historical_environment", "historical_reconstruction"
+
+    if any(k in combined for k in ("semiconductor", "transistor", "mosfet", "silicon", "microchip", "wafer")):
+        return "technology", "semiconductors", "microelectronic_chamber", "scientific_diagram"
+
+    if any(k in combined for k in ("photosynthes", "chloroplast", "chlorophyll", "leaf", "plant", "cell", "dna", "enzyme", "neuron", "heart")):
+        return "biology", _slugify(topic, 2), "biological_cross_section", "physical_mechanism"
+
+    if any(k in combined for k in ("bridge", "suspension", "truss", "arch", "engineering", "turbine", "engine", "battery")):
+        return "engineering", _slugify(topic, 2), "structural_diagram", "physical_mechanism"
+
+    if any(k in combined for k in ("volcano", "magma", "lava", "caldera", "eruption")):
+        return "geology", "volcanology", "volcanic_cross_section", "physical_mechanism"
+
+    # Truly open-ended fallback for any unseen topic
+    dom = pillar.lower().strip() or "science"
+    return dom, _slugify(topic, 2), "general_explanatory_stage", "scientific_diagram"
+
+
+def _derive_specific_concept(domain: str, entities: list[SemanticEntity], actions: list[str], clause: str) -> str:
+    ent_set = {e.canonical_type for e in entities}
+    act_set = set(actions)
+    low = clause.lower()
+
+    if domain == "geophysics":
+        if "buildings_oscillate_laterally" in act_set and ("urban_building" in ent_set or "building" in low or "valley" in low):
+            return "earthquake_induced_building_oscillation"
+        if "fault_rupture_slip" in act_set:
+            return "tectonic_fault_elastic_rupture"
+        if "p-wave" in low or "s-wave" in low or "compression" in low or "shear" in low:
+            return "seismic_p_and_s_wave_propagation"
+        if "seismograph" in ent_set or "borehole" in low or "station" in low:
+            return "seismic_station_wave_detection"
+        if "early_warning_alert" in ent_set or "alert" in low or "warn" in low:
+            return "earthquake_early_warning_alert"
+        if "surface" in low and ("roll" in low or "rayleigh" in low or "wave" in low):
+            return "seismic_surface_ground_roll"
+
+    if domain == "energy" and "rotary_drilling" in act_set:
+        return "offshore_rotary_drilling_process"
+    if domain == "geology" and "petroleum_reservoir" in ent_set:
+        return "subsurface_petroleum_reservoir_trap"
+    if domain == "space" and "orbital_motion" in act_set:
+        return "satellite_orbital_velocity_balance"
+    if domain == "science" and "evaporation_condensation" in act_set:
+        return "hydrologic_cycle_phase_transport"
+    if domain == "biology" and ("photosynthes" in low or "chloroplast" in low or "sunlight" in low):
+        return "photosynthesis_light_energy_conversion"
+    if domain == "history":
+        return f"historical_{_slugify(clause, 3)}"
+
+    # Generic domain-independent synthesis from primary entity + action or clause
+    if entities and actions:
+        return f"{entities[0].canonical_type}_{actions[0]}"
+    return _slugify(clause, 4)
+
+
+def analyze_narration_segment(
+    narration: str,
+    topic: str = "",
+    pillar: str = "science",
+    segment_id: str = "S01_01",
+    start_time: float = 0.0,
+    end_time: float = 3.5,
+    caption: str | None = None,
+) -> NarrativeSegmentAlignment:
+    """Extract a validated SemanticConcept and NarrativeSegmentAlignment from a narration segment."""
+    text = str(narration or "").strip()
+    low = text.lower()
+    cap = str(caption if caption is not None else text).strip()
+
+    entities: list[SemanticEntity] = []
+    evidence: list[str] = []
+    seen_ent: set[str] = set()
+    for canon, kind, role, triggers in _ENTITY_LEXICON:
+        hits = [
+            tr for tr in triggers
+            if (re.search(rf"\b{re.escape(tr)}\b", low) if len(tr) <= 5 and " " not in tr else (tr in low))
+        ]
+        if hits and canon not in seen_ent:
+            seen_ent.add(canon)
+            entities.append(SemanticEntity(name=hits[0], canonical_type=canon, kind=kind, role=role))
+            evidence.extend(hits[:2])
+
+    actions: list[str] = []
+    motion_props: list[str] = []
+    for act, motion_type, triggers in _ACTION_LEXICON:
+        hits = [tr for tr in triggers if tr in low]
+        if hits:
+            actions.append(act)
+            motion_props.append(motion_type)
+            evidence.extend(hits[:2])
+
+    # Open-domain entity extraction when lexicon has zero hits: extract salient nouns/phrases
+    if not entities and text:
+        salient = _slugify(text, 2)
+        entities.append(
+            SemanticEntity(
+                name=salient.replace("_", " "),
+                canonical_type=salient,
+                kind="abstract_concept",
+                role="primary",
+            )
+        )
+
+    domain, subdomain, spatial_ctx, expl_mode = _infer_domain_and_mode(topic, pillar, low, entities)
+    specific = _derive_specific_concept(domain, entities, actions, text)
+
+    # Properties (motion, intensity, scale)
+    props: dict[str, Any] = {}
+    if motion_props:
+        props["motion"] = motion_props[0]
+    for w, lvl in _INTENSITY_WORDS.items():
+        if re.search(rf"\b{re.escape(w)}\b", low):
+            props["intensity"] = lvl
+            break
+    if any(k in low for k in ("microscop", "particle", "atom", "cell", "pore", "chloroplast", "electron")):
+        props["scale"] = "micro"
+    elif any(k in low for k in ("global", "earth", "planet", "orbit", "empire", "valley", "skyline", "ocean")):
+        props["scale"] = "macro"
+    else:
+        props["scale"] = "meso"
+
+    # Temporal context (word-boundary safe so 'balances' does not match 'ce')
+    temporal_ctx = "historical" if domain == "history" else "present"
+    if any(re.search(rf"\b{re.escape(k)}\b", low) for k in ("ancient", "roman", "century", "medieval", "1440", "bce", "ce")):
+        temporal_ctx = "historical"
+
+    # Causal / spatial relationships
+    causal_relations: list[CausalRelation] = []
+    for pat, rel in _CAUSAL_PATTERNS:
+        m = re.search(pat, low)
+        if m:
+            src = entities[0].canonical_type if entities else specific
+            tgt = entities[1].canonical_type if len(entities) > 1 else (actions[0] if actions else spatial_ctx)
+            causal_relations.append(CausalRelation(source=src, relation=rel, target=tgt, evidence=m.group(0)))
+
+    # Confidence estimation (honest, non-inflated)
+    lex_hits = len(evidence)
+    if lex_hits >= 3 and actions:
+        conf = min(0.96, 0.72 + 0.05 * min(5, lex_hits))
+    elif lex_hits >= 1:
+        conf = 0.58 + 0.06 * min(3, lex_hits)
+    elif len(text.split()) >= 4:
+        conf = 0.42
+    else:
+        conf = 0.25
+
+    uncertain = conf < 0.55
+    hierarchy = ConceptHierarchy(
+        domain=domain,
+        subdomain=subdomain,
+        phenomenon=actions[0] if actions else subdomain,
+        specific_concept=specific,
+        kind="historical_period" if domain == "history" else ("process" if actions else "concept"),
+    )
+
+    primary_action = actions[0] if actions else "progressive_reveal"
+    ent_summary = ", ".join(e.canonical_type for e in entities[:3]) or "subject"
+    intended_expl = f"Show {ent_summary} demonstrating {primary_action.replace('_', ' ')} in {spatial_ctx.replace('_', ' ')}"
+
+    concept = SemanticConcept(
+        concept=specific,
+        hierarchy=hierarchy,
+        entities=entities,
+        actions=actions,
+        processes=list(motion_props),
+        properties=props,
+        spatial_context=spatial_ctx,
+        temporal_context=temporal_ctx,
+        causal_relations=causal_relations,
+        visual_priority="high" if conf >= 0.7 else "medium",
+        explanation_mode=expl_mode,
+        confidence=conf,
+        source_segment=segment_id,
+        evidence=sorted(set(evidence)),
+        intended_visual_explanation=intended_expl,
+        uncertain=uncertain,
+        epistemic_status="uncertain" if uncertain else "source_supported",
+    )
+
+    return NarrativeSegmentAlignment(
+        segment_id=segment_id,
+        narration=text,
+        start_time=float(start_time),
+        end_time=float(end_time),
+        caption=cap,
+        primary_concept=concept,
+        supporting_concepts=[e.canonical_type for e in entities[1:4]],
+        intended_visual_action=primary_action,
+        animation_requirements=list(motion_props) or ["progressive_reveal"],
+        confidence=conf,
+        semantic_status="pending",
+        human_review_required=uncertain,
+    )
+
+
+def analyze_episode_semantics(
+    episode: dict[str, Any],
+    shots: list[dict[str, Any]] | None = None,
+) -> EpisodeSemanticPlan:
+    """Analyze all narration segments of an episode into a validated EpisodeSemanticPlan."""
+    topic = str(episode.get("topic") or "").strip()
+    pillar = str(episode.get("pillar") or "science").strip()
+
+    segments: list[NarrativeSegmentAlignment] = []
+    if shots:
+        for i, sh in enumerate(shots):
+            sid = str(sh.get("shot_id") or f"S{i + 1:02d}")
+            t0 = float(sh.get("start_seconds") or 0.0)
+            dur = float(sh.get("duration_seconds") or 3.2)
+            narr = str(sh.get("narration_segment") or sh.get("caption_text") or "")
+            seg = analyze_narration_segment(
+                narration=narr,
+                topic=topic,
+                pillar=pillar,
+                segment_id=sid,
+                start_time=t0,
+                end_time=t0 + dur,
+                caption=narr,
+            )
+            segments.append(seg)
+    else:
+        cursor = 0.0
+        for s_idx, sc in enumerate(episode.get("scenes") or []):
+            dur = float((sc.get("timing") or {}).get("duration_seconds") or sc.get("duration_estimate_seconds") or 13.0)
+            narr = str(sc.get("narration") or "")
+            seg = analyze_narration_segment(
+                narration=narr,
+                topic=topic,
+                pillar=pillar,
+                segment_id=f"S{s_idx + 1:02d}_01",
+                start_time=cursor,
+                end_time=cursor + dur,
+                caption=narr,
+            )
+            segments.append(seg)
+            cursor += dur
+
+    overall_conf = sum(s.confidence for s in segments) / max(1, len(segments))
+    inferred_domain = segments[0].primary_concept.hierarchy.domain if segments else (pillar.lower() or "science")
+    progression = [s.primary_concept.concept for s in segments]
+    needs_review = any(s.human_review_required for s in segments) or overall_conf < 0.60
+
+    return EpisodeSemanticPlan(
+        topic=topic,
+        pillar=pillar,
+        inferred_domain=inferred_domain,
+        segments=segments,
+        concept_progression=progression,
+        overall_confidence=overall_conf,
+        human_review_required=needs_review,
+    )
