@@ -115,8 +115,9 @@ def _run_mocked_tech_qa(
         a_stream: dict = {
             "codec_type": "audio",
             "codec_name": "aac",
+            "profile": "LC",
             "sample_rate": "48000",
-            "channels": 1,
+            "channels": 2,
         }
         if audio_dur is not None:
             a_stream["duration"] = f"{audio_dur:.4f}"
@@ -132,6 +133,10 @@ def _run_mocked_tech_qa(
                     "avg_frame_rate": "24/1",
                     "nb_frames": str(int(round((video_dur or 0.0) * 24))),
                     "pix_fmt": "yuv420p",
+                    "color_space": "bt709",
+                    "color_transfer": "bt709",
+                    "color_primaries": "bt709",
+                    "color_range": "tv",
                 },
                 a_stream,
             ],

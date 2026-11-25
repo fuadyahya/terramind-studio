@@ -78,8 +78,56 @@ import sys
 if "pytest" not in sys.modules and "PYTEST_CURRENT_TEST" not in os.environ:
     _load_dotenv()
 
+class JobAdmission:
+    """Single-slot production admission with token ownership.
+
+    Replaces a raw ``threading.Lock`` that was acquired on the HTTP request
+    thread and released from a spawned job thread. A primitive lock has no
+    owner, so an initialisation failure between acquire and thread start
+    leaked it forever, and a second release raised
+    ``RuntimeError: release unlocked lock``.
+
+    * ``try_admit()`` returns an opaque token, or ``None`` when busy.
+    * ``release(token)`` only frees the slot for the token that owns it, and
+      is idempotent: a stale or repeated release is a harmless no-op, so an
+      old job can never free a *newer* job's admission.
+    * ``release()`` with no token force-frees the slot (legacy/test helper)
+      and also never raises.
+    The internal guard is held for a few instructions only and is never
+    carried across threads.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._token: object | None = None
+
+    def try_admit(self) -> object | None:
+        with self._guard:
+            if self._token is not None:
+                return None
+            self._token = object()
+            return self._token
+
+    def release(self, token: object | None = None) -> bool:
+        with self._guard:
+            if self._token is None:
+                return False
+            if token is not None and token is not self._token:
+                return False
+            self._token = None
+            return True
+
+    def locked(self) -> bool:
+        with self._guard:
+            return self._token is not None
+
+    def acquire(self, blocking: bool = False) -> bool:
+        """Legacy ``Lock.acquire(False)`` shape; prefer :meth:`try_admit`."""
+        return self.try_admit() is not None
+
+
 app = Flask(__name__)
-lock = threading.Lock()
+lock = JobAdmission()
 status = 'Ready'                 # fixture render status (Water v1.0.0 semantics)
 active_job: str | None = None    # job_id of the running dynamic production
 
@@ -461,7 +509,8 @@ def home():
 @app.post('/produce')
 def produce():
     global status
-    if not lock.acquire(False):
+    token = lock.try_admit()
+    if token is None:
         return 'Render in progress', 409
     status = 'Rendering'
 
@@ -474,9 +523,14 @@ def produce():
             app.logger.exception('Production failed')
             status = f'Failed: {exc}'
         finally:
-            lock.release()
+            lock.release(token)
 
-    threading.Thread(target=job, daemon=True).start()
+    try:
+        threading.Thread(target=job, daemon=True).start()
+    except BaseException:
+        status = 'Ready'
+        lock.release(token)
+        raise
     return jsonify(status=status), 202
 
 
@@ -768,67 +822,78 @@ def produce_episode():
                        "demo=true and is labelled demo everywhere."),
         ), 409
 
-    if not lock.acquire(False):
+    token = lock.try_admit()
+    if token is None:
         return jsonify(
             error="Another production job is running. Wait for it to finish.",
             status=status, active_job=active_job,
         ), 409
 
-    from core.utils import slugify, utc_job_id
-    job_id = f"{utc_job_id()}_{slugify(topic)}"
+    # From here until the job thread starts, ANY failure (slug generation,
+    # pipeline construction, database start_job, thread creation) must give
+    # the admission slot back, otherwise one bad request wedges every later
+    # one. The error itself is re-raised, never swallowed.
     try:
-        pipeline = ScreeningRoomPipeline(
-            ROOT, settings_now,
-            demo=demo,
-            voice_backend=voice_backend,
-            takes_dir=takes_dir,
-            jobs_root=JOBS,
-            # the pre-flight snapshot travels with the job: provenance.json
-            # records what the host looked like when production was allowed
-            readiness=readiness.to_dict() if readiness else None,
-            script_source=script_source,
-            manual_script=manual_script,
-        )
-    except ValueError as exc:
-        lock.release()
-        return jsonify(error=str(exc)), 400
-
-    active_job = job_id
-    status = "Producing"
-    _db_call("start_job", job_id, topic, resolved_pillar,
-             "demo" if demo else "live", str(JOBS / job_id), job_id)
-
-    def job():
-        global active_job, status
+        from core.utils import slugify, utc_job_id
+        job_id = f"{utc_job_id()}_{slugify(topic)}"
         try:
-            result = pipeline.run(topic, pillar=resolved_pillar, job_id=job_id)
-            status = "Verified"
-            _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW",
-                     None, None, result.get("duration_seconds"))
-            _db_call("update_job_creative_qa", job_id,
-                     result.get("creative_qa_status") or "UNKNOWN",
-                     result.get("creative_dimensions_passed"),
-                     "PENDING_HUMAN_REVIEW")
-            vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
-            if isinstance(vua, dict):
-                _db_call("record_scene_composition_audit", job_id, vua)
-        except ProductionError as exc:
-            app.logger.warning("Production failed at %s: %s", exc.stage, exc)
-            status = f"Failed at {exc.stage}: {exc}"
-            _db_call("fail_job", job_id, str(exc))
-            if exc.stage == "qa_creative":
-                _db_call("update_job_creative_qa", job_id, "FAILED",
-                         (exc.report or {}).get("dimensions_passed"),
-                         "BLOCKED_CREATIVE_QA_FAILED")
-        except Exception as exc:
-            app.logger.exception("Production failed")
-            status = f"Failed: {exc}"
-            _db_call("fail_job", job_id, f"{type(exc).__name__}: {exc}")
-        finally:
-            active_job = None
-            lock.release()
+            pipeline = ScreeningRoomPipeline(
+                ROOT, settings_now,
+                demo=demo,
+                voice_backend=voice_backend,
+                takes_dir=takes_dir,
+                jobs_root=JOBS,
+                # the pre-flight snapshot travels with the job: provenance.json
+                # records what the host looked like when production was allowed
+                readiness=readiness.to_dict() if readiness else None,
+                script_source=script_source,
+                manual_script=manual_script,
+            )
+        except ValueError as exc:
+            lock.release(token)
+            return jsonify(error=str(exc)), 400
 
-    threading.Thread(target=job, daemon=True).start()
+        active_job = job_id
+        status = "Producing"
+        _db_call("start_job", job_id, topic, resolved_pillar,
+                 "demo" if demo else "live", str(JOBS / job_id), job_id)
+
+        def job():
+            global active_job, status
+            try:
+                result = pipeline.run(topic, pillar=resolved_pillar, job_id=job_id)
+                status = "Verified"
+                _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW",
+                         None, None, result.get("duration_seconds"))
+                _db_call("update_job_creative_qa", job_id,
+                         result.get("creative_qa_status") or "UNKNOWN",
+                         result.get("creative_dimensions_passed"),
+                         "PENDING_HUMAN_REVIEW")
+                vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
+                if isinstance(vua, dict):
+                    _db_call("record_scene_composition_audit", job_id, vua)
+            except ProductionError as exc:
+                app.logger.warning("Production failed at %s: %s", exc.stage, exc)
+                status = f"Failed at {exc.stage}: {exc}"
+                _db_call("fail_job", job_id, str(exc))
+                if exc.stage == "qa_creative":
+                    _db_call("update_job_creative_qa", job_id, "FAILED",
+                             (exc.report or {}).get("dimensions_passed"),
+                             "BLOCKED_CREATIVE_QA_FAILED")
+            except Exception as exc:
+                app.logger.exception("Production failed")
+                status = f"Failed: {exc}"
+                _db_call("fail_job", job_id, f"{type(exc).__name__}: {exc}")
+            finally:
+                active_job = None
+                lock.release(token)
+
+        threading.Thread(target=job, daemon=True).start()
+    except BaseException as exc:
+        active_job = None
+        status = f"Failed: {type(exc).__name__}: {exc}"
+        lock.release(token)
+        raise
     return jsonify(
         job_id=job_id, status="RUNNING", topic=topic,
         pillar=resolved_pillar,
@@ -881,52 +946,59 @@ def resume_episode(job_id):
     voice_backend = str(mode.get("tts") or "pocket_tts")
     takes_dir = mode.get("takes_dir")
 
-    if not lock.acquire(False):
+    token = lock.try_admit()
+    if token is None:
         return jsonify(
             error="Another production job is running. Wait for it to finish.",
             status=status, active_job=active_job,
         ), 409
 
-    pipeline = ScreeningRoomPipeline(
-        ROOT, _load_settings(),
-        demo=demo,
-        voice_backend=voice_backend,
-        takes_dir=takes_dir,
-        jobs_root=JOBS,
-    )
-    active_job = job_id
-    status = "Producing"
+    try:
+        pipeline = ScreeningRoomPipeline(
+            ROOT, _load_settings(),
+            demo=demo,
+            voice_backend=voice_backend,
+            takes_dir=takes_dir,
+            jobs_root=JOBS,
+        )
+        active_job = job_id
+        status = "Producing"
 
-    def job():
-        global status, active_job
-        try:
-            result = pipeline.run(topic, job_id=job_id, resume=True)
-            status = "Verified"
-            _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW",
-                     None, None, result.get("duration_seconds"))
-            _db_call("update_job_creative_qa", job_id,
-                     result.get("creative_qa_status") or "UNKNOWN",
-                     result.get("creative_dimensions_passed"),
-                     "PENDING_HUMAN_REVIEW")
-            vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
-            if isinstance(vua, dict):
-                _db_call("record_scene_composition_audit", job_id, vua)
-        except ProductionError as exc:
-            app.logger.warning("Resumed job failed at %s: %s", exc.stage, exc)
-            status = f"Failed at {exc.stage}: {exc}"
-            _db_call("fail_job", job_id, str(exc))
-            if exc.stage == "qa_creative":
-                _db_call("update_job_creative_qa", job_id, "FAILED",
-                         (exc.report or {}).get("dimensions_passed"),
-                         "BLOCKED_CREATIVE_QA_FAILED")
-        except Exception as exc:
-            status = f"Failed: {exc}"
-            _db_call("fail_job", job_id, f"{type(exc).__name__}: {exc}")
-        finally:
-            active_job = None
-            lock.release()
+        def job():
+            global status, active_job
+            try:
+                result = pipeline.run(topic, job_id=job_id, resume=True)
+                status = "Verified"
+                _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW",
+                         None, None, result.get("duration_seconds"))
+                _db_call("update_job_creative_qa", job_id,
+                         result.get("creative_qa_status") or "UNKNOWN",
+                         result.get("creative_dimensions_passed"),
+                         "PENDING_HUMAN_REVIEW")
+                vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
+                if isinstance(vua, dict):
+                    _db_call("record_scene_composition_audit", job_id, vua)
+            except ProductionError as exc:
+                app.logger.warning("Resumed job failed at %s: %s", exc.stage, exc)
+                status = f"Failed at {exc.stage}: {exc}"
+                _db_call("fail_job", job_id, str(exc))
+                if exc.stage == "qa_creative":
+                    _db_call("update_job_creative_qa", job_id, "FAILED",
+                             (exc.report or {}).get("dimensions_passed"),
+                             "BLOCKED_CREATIVE_QA_FAILED")
+            except Exception as exc:
+                status = f"Failed: {exc}"
+                _db_call("fail_job", job_id, f"{type(exc).__name__}: {exc}")
+            finally:
+                active_job = None
+                lock.release(token)
 
-    threading.Thread(target=job, daemon=True).start()
+        threading.Thread(target=job, daemon=True).start()
+    except BaseException as exc:
+        active_job = None
+        status = f"Failed: {type(exc).__name__}: {exc}"
+        lock.release(token)
+        raise
     return jsonify(job_id=job_id, status="RUNNING", resumed=True, topic=topic), 202
 
 
@@ -1798,62 +1870,76 @@ def radar_one_click_produce(suggestion_id):
                 auto_publish_allowed=False,
             ), 409
 
-    if not lock.acquire(False):
+    token = lock.try_admit()
+    if token is None:
         return jsonify(
             error="Another production job is running. Wait for it to finish.",
             status=status, active_job=active_job,
         ), 409
 
-    claimed_ok, suggestion, msg = radar.claim_for_production(suggestion_id)
-    if not claimed_ok or suggestion is None:
-        lock.release()
-        code = 404 if suggestion is None else 409
-        return jsonify(error=msg, suggestion=suggestion, auto_publish_allowed=False), code
-
-    topic = suggestion["title"]
-    resolved_pillar = suggestion["category"]
-    from core.utils import slugify, utc_job_id
-    job_id = f"{utc_job_id()}_{slugify(topic)}"
+    claimed = False
     try:
-        pipeline = ScreeningRoomPipeline(
-            ROOT, _load_settings(),
-            demo=demo, voice_backend=voice_backend, takes_dir=takes_dir, jobs_root=JOBS,
-            readiness=readiness.to_dict() if readiness else None,
-        )
-    except ValueError as exc:
-        radar.revert_failed_production(suggestion_id, str(exc))
-        lock.release()
-        return jsonify(error=str(exc)), 400
+        claimed_ok, suggestion, msg = radar.claim_for_production(suggestion_id)
+        if not claimed_ok or suggestion is None:
+            lock.release(token)
+            code = 404 if suggestion is None else 409
+            return jsonify(error=msg, suggestion=suggestion, auto_publish_allowed=False), code
+        claimed = True
 
-    active_job = job_id
-    status = "Producing"
-    _db_call("start_job", job_id, topic, resolved_pillar, "demo" if demo else "live", str(JOBS / job_id), job_id)
-    db.update_topic_suggestion_status(suggestion_id, "PRODUCING", job_id=job_id)
-
-    def _radar_job():
-        global active_job, status
+        topic = suggestion["title"]
+        resolved_pillar = suggestion["category"]
+        from core.utils import slugify, utc_job_id
+        job_id = f"{utc_job_id()}_{slugify(topic)}"
         try:
-            result = pipeline.run(topic, pillar=resolved_pillar, job_id=job_id)
-            status = "Verified"
-            _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW", None, None, result.get("duration_seconds"))
-            _db_call("update_job_creative_qa", job_id,
-                     result.get("creative_qa_status") or "UNKNOWN",
-                     result.get("creative_dimensions_passed"),
-                     "PENDING_HUMAN_REVIEW")
-            vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
-            if isinstance(vua, dict):
-                _db_call("record_scene_composition_audit", job_id, vua)
-            radar.mark_produced(suggestion_id, job_id)
-        except Exception as exc:
-            app.logger.warning("Topic Radar production failed for %s: %s", suggestion_id, exc)
-            status = f"Failed: {exc}"
-            _db_call("fail_job", job_id, str(exc))
+            pipeline = ScreeningRoomPipeline(
+                ROOT, _load_settings(),
+                demo=demo, voice_backend=voice_backend, takes_dir=takes_dir, jobs_root=JOBS,
+                readiness=readiness.to_dict() if readiness else None,
+            )
+        except ValueError as exc:
             radar.revert_failed_production(suggestion_id, str(exc))
-        finally:
-            active_job = None
-            lock.release()
+            lock.release(token)
+            return jsonify(error=str(exc)), 400
 
-    threading.Thread(target=_radar_job, daemon=True).start()
+        active_job = job_id
+        status = "Producing"
+        _db_call("start_job", job_id, topic, resolved_pillar, "demo" if demo else "live", str(JOBS / job_id), job_id)
+        db.update_topic_suggestion_status(suggestion_id, "PRODUCING", job_id=job_id)
+
+        def _radar_job():
+            global active_job, status
+            try:
+                result = pipeline.run(topic, pillar=resolved_pillar, job_id=job_id)
+                status = "Verified"
+                _db_call("complete_job", job_id, "APPROVED_FOR_HUMAN_REVIEW", None, None, result.get("duration_seconds"))
+                _db_call("update_job_creative_qa", job_id,
+                         result.get("creative_qa_status") or "UNKNOWN",
+                         result.get("creative_dimensions_passed"),
+                         "PENDING_HUMAN_REVIEW")
+                vua = _read_json(JOBS / job_id / "visual_uniqueness_audit.json")
+                if isinstance(vua, dict):
+                    _db_call("record_scene_composition_audit", job_id, vua)
+                radar.mark_produced(suggestion_id, job_id)
+            except Exception as exc:
+                app.logger.warning("Topic Radar production failed for %s: %s", suggestion_id, exc)
+                status = f"Failed: {exc}"
+                _db_call("fail_job", job_id, str(exc))
+                radar.revert_failed_production(suggestion_id, str(exc))
+            finally:
+                active_job = None
+                lock.release(token)
+
+        threading.Thread(target=_radar_job, daemon=True).start()
+    except BaseException as exc:
+        active_job = None
+        status = f"Failed: {type(exc).__name__}: {exc}"
+        if claimed:
+            try:
+                radar.revert_failed_production(suggestion_id, f"{type(exc).__name__}: {exc}")
+            except Exception:  # never mask the original error
+                app.logger.exception("Could not revert radar claim")
+        lock.release(token)
+        raise
     return jsonify({
         "job_id": job_id,
         "suggestion_id": suggestion_id,

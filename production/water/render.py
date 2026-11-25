@@ -28,7 +28,15 @@ from core.utils import write_json
 from agents.editor import VideoEditor
 from production.water import assets as asset_manager
 
-RENDERER_VERSION = 'water-5.3-illustrated-atlas'
+RENDERER_VERSION = 'water-5.4-illustrated-atlas-bt709-stereo'
+
+# --- Delivery contract (BT.709 limited-range video, stereo AAC-LC 48 kHz) ---
+COLOR_TAG_ARGS = [
+    '-colorspace', 'bt709', '-color_primaries', 'bt709',
+    '-color_trc', 'bt709', '-color_range', 'tv',
+]
+RGB_TO_BT709_VF = 'scale=in_range=full:out_color_matrix=bt709:out_range=tv,format=yuv420p'
+STEREO_DELIVERY_PAN = 'pan=stereo|c0=0.7071067811865476*c0|c1=0.7071067811865476*c0'
 
 ASSETS = Path(__file__).resolve().parent
 STORY = json.loads((ASSETS/'story.json').read_text())
@@ -946,6 +954,10 @@ def _render_scene_chunk(chunk_path, base, i, n, motion, total, raw_scene, family
         'ffmpeg', '-nostdin', '-v', 'error', '-y',
         '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '720x1280', '-r', str(FPS),
         '-i', 'pipe:0',
+        # Real RGB->YCbCr conversion with the BT.709 matrix + limited range
+        # (swscale's untagged default is BT.601), then tag the intermediate
+        # so signalling matches the actual pixel math.
+        '-vf', RGB_TO_BT709_VF, *COLOR_TAG_ARGS,
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-g', '1',
         '-pix_fmt', 'yuv420p', '-f', 'matroska',
         str(tmp_chunk),
@@ -3261,6 +3273,10 @@ def _render_story_scene_chunk(
         'ffmpeg', '-nostdin', '-v', 'error', '-y',
         '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '720x1280', '-r', str(FPS),
         '-i', 'pipe:0',
+        # Real RGB->YCbCr conversion with the BT.709 matrix + limited range
+        # (swscale's untagged default is BT.601), then tag the intermediate
+        # so signalling matches the actual pixel math.
+        '-vf', RGB_TO_BT709_VF, *COLOR_TAG_ARGS,
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '14', '-g', '1',
         '-pix_fmt', 'yuv420p', '-f', 'matroska',
         str(tmp_chunk),
@@ -3640,11 +3656,18 @@ def build(dest, episode=None):
                 '-f', 'concat', '-safe', '0', '-i', str(concat_list),
                 '-i', str(tmp / 'master.wav'),
                 *enc_spec['encode_args'],
+                # Chunks are already BT.709/limited YUV420p; this only signals it
+                # (no second pixel conversion happens yuv420p -> yuv420p).
+                *COLOR_TAG_ARGS,
                 '-r', str(FPS),
                 # Transparent -1.8 dBFS ceiling before AAC encoding so final encoded
                 # AAC true peak stays strictly <= -1.5 dBFS even with codec overshoot.
-                '-af', 'alimiter=limit=0.8128:attack=5:release=50:level=false',
-                '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart',
+                # Then equal-power dual-mono (-3.01 dB per channel) so the stereo
+                # master keeps the SAME BS.1770 loudness as the mono narration
+                # (plain c0=c0|c1=c0 would read +3 LU louder) and the peak only drops.
+                '-af', 'alimiter=limit=0.8128:attack=5:release=50:level=false,' + STEREO_DELIVERY_PAN,
+                '-ar', '48000',
+                '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart',
                 str(tmp / 'film.mp4'),
             ]
             subprocess.run(cmd, check=True)

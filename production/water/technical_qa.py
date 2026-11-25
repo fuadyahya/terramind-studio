@@ -54,6 +54,14 @@ LIMITS = {
     "max_duration_seconds": HARD_DURATION_LIMIT_SECONDS,
     "hard_duration_limit_seconds": HARD_DURATION_LIMIT_SECONDS,
     "max_av_sync_delta_seconds": 0.05,
+    # Delivery contract parity with the rebuilt V2.1 golden reference.
+    "color_space": "bt709",
+    "color_transfer": "bt709",
+    "color_primaries": "bt709",
+    "color_range": "tv",
+    "audio_channels": 2,
+    "audio_sample_rate": 48000,
+    "audio_profile": "LC",
     "min_lufs": -21.0,
     "max_lufs": -12.0,
     "max_true_peak_dbfs": -1.5,
@@ -266,6 +274,35 @@ def validate_technical_quality(
     record("fps", fps == LIMITS["fps"], fps, fps, LIMITS["fps"])
     record("video_codec", vcodec == LIMITS["video_codec"], f"{vcodec} ({pix_fmt})", vcodec, LIMITS["video_codec"])
     record("audio_codec", acodec == LIMITS["audio_codec"], acodec, acodec, LIMITS["audio_codec"])
+
+    # --- Delivery contract: colour signalling + stereo AAC-LC 48 kHz ---
+    got_color = {
+        "color_space": str(video.get("color_space") or "unknown"),
+        "color_transfer": str(video.get("color_transfer") or "unknown"),
+        "color_primaries": str(video.get("color_primaries") or "unknown"),
+        "color_range": str(video.get("color_range") or "unknown"),
+    }
+    want_color = {k: LIMITS[k] for k in got_color}
+    bad_color = [k for k in got_color if got_color[k] != want_color[k]]
+    record("color_metadata_bt709", not bad_color,
+           ("BT.709 limited-range signalled" if not bad_color
+            else "; ".join(f"{k}={got_color[k]} (want {want_color[k]})" for k in bad_color)),
+           got_color, want_color)
+    try:
+        a_channels = int(audio.get("channels") or 0)
+    except (TypeError, ValueError):
+        a_channels = 0
+    try:
+        a_rate = int(audio.get("sample_rate") or 0)
+    except (TypeError, ValueError):
+        a_rate = 0
+    a_profile = str(audio.get("profile") or "unknown")
+    record("audio_channels_stereo", a_channels == LIMITS["audio_channels"],
+           f"{a_channels} channel(s)", a_channels, LIMITS["audio_channels"])
+    record("audio_sample_rate_48k", a_rate == LIMITS["audio_sample_rate"],
+           f"{a_rate} Hz", a_rate, LIMITS["audio_sample_rate"])
+    record("audio_profile_lc", a_profile == LIMITS["audio_profile"],
+           f"AAC {a_profile}", a_profile, LIMITS["audio_profile"])
     record("duration_window", (raw_dur is not None) and (min_dur <= duration < hard_cap) and (duration <= max_dur),
            f"{duration:.3f}s inside [{min_dur:.1f}, <{max_dur:.1f})s" if raw_dur is not None else "Missing duration metadata",
            round(duration, 3) if raw_dur is not None else None, [min_dur, max_dur])
