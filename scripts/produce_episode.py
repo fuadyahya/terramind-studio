@@ -30,7 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.checkpoint_store import CheckpointStore, compute_payload_hash
+from core.agent_runner import load_dotenv_safe, run_upstream_agents
+from core.checkpoint_store import CheckpointStore, compute_file_hash, compute_payload_hash
 from core.duration_policy import estimate_narration_duration_seconds, resolve_duration_policy
 from core.provider_manager import AllProvidersUnavailableError
 from production.water import creative_qa, episode as ep_mod, render, technical_qa
@@ -79,18 +80,19 @@ def produce_episode(
     *,
     topic: str,
     pillar: str,
-    scenes: list[str],
+    scenes: list[str] | None = None,
     out_dir: Path,
     render_profile: str = "production_1080p30",
     resume: bool = False,
     job_id: str | None = None,
     checkpoint_db: Path | None = None,
+    run_agents: bool = False,
 ) -> dict[str, Any]:
-    """Run the full 18-artifact TerraMind production pipeline for one episode."""
+    """Run the full TerraMind production pipeline for one episode."""
     if render_profile not in RENDER_PROFILES:
         raise ValueError(f"Unknown render_profile '{render_profile}'; choose from {sorted(RENDER_PROFILES)}")
-    if not topic.strip() or not scenes:
-        raise ValueError("Both non-empty topic and at least one scene narration are required.")
+    if not topic.strip() or (not scenes and not run_agents):
+        raise ValueError("Non-empty topic and either scenes or run_agents=True are required.")
 
     cfg = json.loads((ROOT / "config" / "settings.json").read_text(encoding="utf-8"))
     policy = resolve_duration_policy(cfg)
@@ -100,9 +102,34 @@ def produce_episode(
     resolved_job_id = job_id or out_dir.name
     cp_store = CheckpointStore(db_path=checkpoint_db)
     recovered_stages = cp_store.recover_interrupted_running_stages(resolved_job_id) if resume else 0
+
+    agent_matrix: list[dict[str, Any]] = []
+    failover_log: list[dict[str, Any]] = []
+    if run_agents:
+        load_dotenv_safe(ROOT / ".env")
+        upstream = run_upstream_agents(
+            topic=topic,
+            pillar=pillar,
+            out_dir=out_dir,
+            job_id=resolved_job_id,
+            policy=policy,
+            speech_rate=float(cfg["audio"]["speech_rate"]),
+            cp_store=cp_store,
+            resume=resume,
+            script_override=scenes,
+        )
+        agent_matrix.extend(upstream["agent_matrix"])
+        failover_log.extend(upstream["failover_log"])
+        if not scenes:
+            scenes = upstream["resolved_scenes"]
+    if not scenes:
+        raise RuntimeError("No scene narrations available after script stage.")
+
     input_hash = compute_payload_hash({"topic": topic, "pillar": pillar, "scenes": scenes, "render_profile": render_profile})
 
     def _cp(stage_id: str, agent_name: str, status: str, *, artifact: Path | None = None, validation: str = "", error: str = "", events: list[str] | None = None) -> None:
+        now_ts = _utc_now()
+        out_h = compute_file_hash(artifact) if artifact and artifact.is_file() else ""
         cp_store.save_checkpoint(
             job_id=resolved_job_id,
             stage_id=stage_id,
@@ -110,13 +137,30 @@ def produce_episode(
             status=status,
             input_hash=input_hash,
             output_artifact_path=str(artifact) if artifact else "",
+            output_hash=out_h,
             provider="local_engine",
             model=render_profile,
-            completion_time=_utc_now() if status in ("PASSED", "FAILED", "BLOCKED") else "",
+            completion_time=now_ts if status in ("PASSED", "FAILED", "BLOCKED") else "",
             validation_result=validation,
             error_details=error,
             failover_events=events,
         )
+        if status in ("PASSED", "FAILED", "BLOCKED", "RECOVERABLE", "WAITING_FOR_PROVIDER"):
+            agent_matrix.append({
+                "agent_name": agent_name,
+                "stage_id": stage_id,
+                "start_time": now_ts,
+                "completion_time": now_ts,
+                "provider": "local_engine",
+                "model": render_profile,
+                "retry_count": 0,
+                "failover_events": list(events or []),
+                "input_hash": input_hash,
+                "output_hash": out_h,
+                "schema_validation": validation or status,
+                "final_status": status,
+                "reused_checkpoint": False,
+            })
 
     manifest_path = out_dir / "production_manifest.json"
     stages = {
@@ -163,7 +207,8 @@ def produce_episode(
     scenes_objs = [{"scene_number": i + 1, "scene_id": f"scene_{i + 1:02d}", "narration": txt} for i, txt in enumerate(scenes)]
     (out_dir / "04_script.json").write_text(json.dumps({"topic": topic, "pillar": pillar, "word_count": est["word_count"], "narration": full_text, "scenes": scenes_objs}, indent=2), encoding="utf-8")
     (out_dir / "narration_transcript.txt").write_text("\n\n".join(f"[Scene {i + 1}] {t}" for i, t in enumerate(scenes)), encoding="utf-8")
-    (out_dir / "sources.json").write_text(json.dumps({"topic": topic, "source_policy": "local_verified_scientific_curriculum", "citations": []}, indent=2), encoding="utf-8")
+    if not (out_dir / "sources.json").is_file():
+        (out_dir / "sources.json").write_text(json.dumps({"topic": topic, "source_policy": "local_verified_scientific_curriculum", "citations": []}, indent=2), encoding="utf-8")
     (out_dir / "render_config.json").write_text(json.dumps({"render_profile": render_profile, "video_spec": prof, "duration_policy": policy, "audio": cfg["audio"]}, indent=2), encoding="utf-8")
     stages["input_and_script"] = "PASSED"
     _cp("01_input_and_script", "scriptwriter", "PASSED", artifact=out_dir / "04_script.json", validation=f"words={est['word_count']}")
@@ -327,11 +372,53 @@ def produce_episode(
     )
     (out_dir / "render.log").write_text("\n".join(log_lines) + "\n", encoding="utf-8")
     stages["final_packaging"] = "PASSED"
-    _cp("09_final_packaging", "packager", "PASSED", artifact=manifest_path)
+
+    # Human Review Package artifacts: agent execution matrix, failover log, provenance manifest
+    (out_dir / "agent_execution_matrix.json").write_text(
+        json.dumps({"job_id": resolved_job_id, "topic": topic, "agents": agent_matrix}, indent=2),
+        encoding="utf-8",
+    )
+    (out_dir / "provider_failover_log.json").write_text(
+        json.dumps({"job_id": resolved_job_id, "events": failover_log}, indent=2),
+        encoding="utf-8",
+    )
+    review_files = [
+        "film.mp4",
+        "review_pack/contact_sheet.png",
+        "04_script.json",
+        "storyboard.json",
+        "sources.json",
+        "fact_check_report.json",
+        "creative_qa.json",
+        "technical_qa.json",
+        "agent_execution_matrix.json",
+        "provider_failover_log.json",
+    ]
+    provenance = {
+        "schema_version": "terramind.provenance_manifest/1.0",
+        "job_id": resolved_job_id,
+        "topic": topic,
+        "render_profile": render_profile,
+        "generated_at": _utc_now(),
+        "human_review_status": "PENDING",
+        "golden_reference_path": "/home/fuadyahya/terramind_recovery/v21_original/rebuild_B/selected/V2.1-Follow-the-Bolt.mp4",
+        "golden_reference_sha256": compute_file_hash(Path("/home/fuadyahya/terramind_recovery/v21_original/rebuild_B/selected/V2.1-Follow-the-Bolt.mp4")),
+        "artifacts": {
+            rel: {
+                "exists": (out_dir / rel).is_file(),
+                "sha256": compute_file_hash(out_dir / rel),
+                "size_bytes": (out_dir / rel).stat().st_size if (out_dir / rel).is_file() else 0,
+            }
+            for rel in review_files
+        },
+    }
+    (out_dir / "provenance_manifest.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
+
     manifest["elapsed_seconds"] = elapsed
     manifest["duration_seconds"] = round(dur, 3)
     manifest["overall_automated_status"] = "PASSED" if all(v == "PASSED" for v in stages.values()) else "FAILED"
     _update_manifest(manifest_path, manifest)
+    _cp("09_final_packaging", "packager", "PASSED", artifact=manifest_path)
 
     return {
         "job_id": resolved_job_id,
@@ -360,14 +447,17 @@ def main() -> None:
     ap.add_argument("--topic", required=True)
     ap.add_argument("--pillar", default="science")
     ap.add_argument("--profile", default="production_1080p30", choices=sorted(RENDER_PROFILES))
-    ap.add_argument("--script-file", required=True, help="JSON file containing a list of scene narration strings or {'scenes': [...]}")
+    ap.add_argument("--script-file", required=False, help="JSON file containing a list of scene narration strings or {'scenes': [...]}")
     ap.add_argument("--out", required=True, help="Output episode directory")
     ap.add_argument("--resume", action="store_true", help="Resume from valid intermediate artifacts")
+    ap.add_argument("--run-agents", action="store_true", help="Execute all 7 upstream LLM agents with full telemetry and SQLite checkpoints")
     args = ap.parse_args()
 
-    raw = json.loads(Path(args.script_file).read_text(encoding="utf-8"))
-    scenes = raw["scenes"] if isinstance(raw, dict) else raw
-    scenes_txt = [s["narration"] if isinstance(s, dict) else str(s) for s in scenes]
+    scenes_txt: list[str] | None = None
+    if args.script_file:
+        raw = json.loads(Path(args.script_file).read_text(encoding="utf-8"))
+        scenes = raw["scenes"] if isinstance(raw, dict) else raw
+        scenes_txt = [s["narration"] if isinstance(s, dict) else str(s) for s in scenes]
     summary = produce_episode(
         topic=args.topic,
         pillar=args.pillar,
@@ -375,6 +465,7 @@ def main() -> None:
         out_dir=Path(args.out),
         render_profile=args.profile,
         resume=args.resume,
+        run_agents=args.run_agents,
     )
     print(json.dumps(summary, indent=2), flush=True)
 

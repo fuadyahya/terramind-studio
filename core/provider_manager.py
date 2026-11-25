@@ -355,8 +355,17 @@ class GroqAdapter(_OpenAICompatibleAdapter):
 class GeminiAdapter(BaseProviderAdapter):
     name = "gemini"
 
-    def __init__(self, *, model: str = "gemini-3.8-flash", api_key: str = "", base_url: str = "https://generativelanguage.googleapis.com/v1beta", timeout: float = 60.0) -> None:
+    def __init__(
+        self,
+        *,
+        model: str = "gemini-3.8-flash",
+        fallback_models: tuple[str, ...] = ("gemini-3.5-flash-lite",),
+        api_key: str = "",
+        base_url: str = "https://generativelanguage.googleapis.com/v1beta",
+        timeout: float = 60.0,
+    ) -> None:
         super().__init__(model=model, api_key=api_key, base_url=base_url, timeout=timeout)
+        self.fallback_models = tuple(m for m in fallback_models if m and m != model)
         self.capabilities = ProviderCapabilities("cloud_strong", 1000000, 8192, True, 0.0, 0.0)
 
     def generate_json(self, system_prompt: str, user_payload: dict[str, Any], *, model: str | None = None, timeout: float | None = None) -> ProviderResponse:
@@ -430,9 +439,9 @@ class GeminiAdapter(BaseProviderAdapter):
 class OllamaAdapter(BaseProviderAdapter):
     name = "ollama"
 
-    def __init__(self, *, model: str = "qwen2.5:3b", base_url: str = "http://127.0.0.1:11434", timeout: float = 120.0) -> None:
+    def __init__(self, *, model: str = "qwen2.5:3b", base_url: str = "http://127.0.0.1:11434", timeout: float = 300.0) -> None:
         super().__init__(model=model, api_key="", base_url=base_url, timeout=timeout)
-        self.capabilities = ProviderCapabilities("local_light", 8192, 2304, True, 0.0, 0.0)
+        self.capabilities = ProviderCapabilities("local_light", 8192, 1600, True, 0.0, 0.0)
 
     def is_configured(self) -> bool:
         return bool(self.base_url and self.model)
@@ -468,7 +477,7 @@ class OllamaAdapter(BaseProviderAdapter):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
             ],
-            "options": {"temperature": 0.45, "num_ctx": 8192, "num_predict": 2048},
+            "options": {"temperature": 0.45, "num_ctx": 8192, "num_predict": 1600},
         }
         req = urllib.request.Request(
             url,
@@ -626,13 +635,14 @@ class MultiProviderManager:
             ),
             "gemini": GeminiAdapter(
                 model=environ.get("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash",
+                fallback_models=(environ.get("GEMINI_LITE_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",),
                 api_key=environ.get("GEMINI_API_KEY", "").strip(),
                 timeout=timeout,
             ),
             "ollama": OllamaAdapter(
                 model=environ.get("OLLAMA_MODEL", "qwen2.5:3b").strip() or "qwen2.5:3b",
                 base_url=environ.get("OLLAMA_BASE_URL", "http://127.0.0.1:11434").strip() or "http://127.0.0.1:11434",
-                timeout=max(timeout, 120.0),
+                timeout=max(timeout, 300.0),
             ),
         }
 
@@ -683,79 +693,99 @@ class MultiProviderManager:
 
                 t_start = self._clock()
                 max_att = self.retry_policy.max_attempts
-                for attempt in range(1, max_att + 1):
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise AllProvidersUnavailableError("Request cancelled", events=trace, stage_status="RECOVERABLE")
+                models_to_try: list[str] = [adapter.model]
+                extra_models = getattr(adapter, "fallback_models", ()) or ()
+                for fm in extra_models:
+                    if fm and fm not in models_to_try:
+                        models_to_try.append(fm)
 
-                    st.requests += 1
-                    try:
-                        resp = adapter.generate_json(system_prompt, user_payload)
-                        # Parse & validate JSON schema before accepting
+                total_retries_for_provider = 0
+                for m_idx, active_model in enumerate(models_to_try):
+                    if m_idx > 0:
+                        trace.append(f"{pname} switching model {models_to_try[m_idx - 1]} → {active_model}")
+                    for attempt in range(1, max_att + 1):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise AllProvidersUnavailableError("Request cancelled", events=trace, stage_status="RECOVERABLE")
+
+                        st.requests += 1
                         try:
-                            parsed = json.loads(resp.text)
-                            if not isinstance(parsed, dict):
-                                raise ValueError("JSON root must be an object")
-                        except Exception as jexc:
-                            raise ProviderCallError(
-                                f"{pname} invalid JSON output: {jexc}",
-                                provider=pname,
-                                error_class="TRANSIENT",
-                                category="invalid_json",
-                            ) from jexc
-
-                        if schema_validator is not None:
-                            errs = schema_validator(parsed)
-                            if errs:
+                            resp = adapter.generate_json(system_prompt, user_payload, model=active_model)
+                            # Parse & validate JSON schema before accepting
+                            try:
+                                parsed = json.loads(resp.text)
+                                if not isinstance(parsed, dict):
+                                    raise ValueError("JSON root must be an object")
+                            except Exception as jexc:
                                 raise ProviderCallError(
-                                    f"{pname} schema validation failed: {'; '.join(errs)}",
+                                    f"{pname} invalid JSON output: {jexc}",
                                     provider=pname,
                                     error_class="TRANSIENT",
-                                    category="schema_validation_failed",
-                                )
+                                    category="invalid_json",
+                                ) from jexc
 
-                        # Success!
-                        breaker.record_success()
-                        st.successes += 1
-                        st.total_latency_ms += resp.latency_ms
-                        st.total_tokens += resp.input_tokens + resp.output_tokens
-                        st.estimated_cost_usd += resp.estimated_cost_usd
-                        st.last_success_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-                        self.monthly_spend_usd += resp.estimated_cost_usd
-                        self.job_spend_usd[job_id] = self.job_spend_usd.get(job_id, 0.0) + resp.estimated_cost_usd
+                            if schema_validator is not None:
+                                errs = schema_validator(parsed)
+                                if errs:
+                                    raise ProviderCallError(
+                                        f"{pname} schema validation failed: {'; '.join(errs)}",
+                                        provider=pname,
+                                        error_class="TRANSIENT",
+                                        category="schema_validation_failed",
+                                    )
 
-                        trace.append(f"{pname} ({resp.model}) schema validation PASSED → {agent_name} completed")
-                        summary_line = " → ".join(trace)
-                        self.event_log.append(redact_secrets(summary_line, all_secrets))
-                        return {
-                            "data": parsed,
-                            "raw_text": resp.text,
-                            "provider": pname,
-                            "model": resp.model,
-                            "attempts": attempt,
-                            "latency_ms": resp.latency_ms,
-                            "tokens": resp.input_tokens + resp.output_tokens,
-                            "estimated_cost_usd": resp.estimated_cost_usd,
-                            "failover_events": list(trace),
-                        }
-                    except ProviderCallError as exc:
-                        st.failures += 1
-                        safe_err = redact_secrets(str(exc), all_secrets)
-                        st.last_error = safe_err
-                        if not exc.is_transient:
-                            trace.append(f"{pname} PERMANENT error ({exc.category})")
-                            breaker.record_failure(force_open=True)
-                            break  # Never endlessly retry permanent errors!
+                            # Success!
+                            breaker.record_success()
+                            st.successes += 1
+                            st.total_latency_ms += resp.latency_ms
+                            st.total_tokens += resp.input_tokens + resp.output_tokens
+                            st.estimated_cost_usd += resp.estimated_cost_usd
+                            st.last_success_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+                            self.monthly_spend_usd += resp.estimated_cost_usd
+                            self.job_spend_usd[job_id] = self.job_spend_usd.get(job_id, 0.0) + resp.estimated_cost_usd
 
-                        breaker.record_failure()
-                        elapsed = self._clock() - t_start
-                        if attempt < max_att and elapsed < self.retry_policy.max_total_duration_s:
-                            st.retries += 1
-                            delay = self.retry_policy.compute_delay(attempt, retry_after_s=exc.retry_after_seconds)
-                            trace.append(f"{pname} {exc.category} → retry {attempt}/{max_att} (wait {delay:.1f}s)")
-                            self._sleep(delay)
-                        else:
-                            trace.append(f"{pname} {exc.category} → retry exhausted")
-                            break
+                            trace.append(f"{pname} ({resp.model}) schema validation PASSED → {agent_name} completed")
+                            summary_line = " → ".join(trace)
+                            self.event_log.append(redact_secrets(summary_line, all_secrets))
+                            return {
+                                "data": parsed,
+                                "raw_text": resp.text,
+                                "provider": pname,
+                                "model": resp.model,
+                                "attempts": attempt,
+                                "retry_count": total_retries_for_provider,
+                                "latency_ms": resp.latency_ms,
+                                "tokens": resp.input_tokens + resp.output_tokens,
+                                "estimated_cost_usd": resp.estimated_cost_usd,
+                                "failover_events": list(trace),
+                            }
+                        except ProviderCallError as exc:
+                            st.failures += 1
+                            safe_err = redact_secrets(str(exc), all_secrets)
+                            st.last_error = safe_err
+                            if not exc.is_transient:
+                                trace.append(f"{pname} ({active_model}) PERMANENT error ({exc.category})")
+                                breaker.record_failure(force_open=True)
+                                break  # Never endlessly retry permanent errors!
+
+                            breaker.record_failure()
+                            elapsed = self._clock() - t_start
+                            # When an intra-provider fallback model exists and primary hits 503 overload,
+                            # cap retries on the overloaded model to 2 so we fail over promptly.
+                            eff_max = min(max_att, 2) if (m_idx < len(models_to_try) - 1 and exc.status_code == 503) else max_att
+                            if attempt < eff_max and elapsed < self.retry_policy.max_total_duration_s:
+                                st.retries += 1
+                                total_retries_for_provider += 1
+                                delay = self.retry_policy.compute_delay(attempt, retry_after_s=exc.retry_after_seconds)
+                                trace.append(f"{pname} ({active_model}) {exc.category} → retry {attempt}/{eff_max} (wait {delay:.1f}s)")
+                                self._sleep(delay)
+                            else:
+                                trace.append(f"{pname} ({active_model}) {exc.category} → retry exhausted")
+                                break
+                    else:
+                        continue
+                    # If breaker was forced OPEN by a permanent auth/billing error, don't try other models on same provider
+                    if breaker.state == "OPEN" and st.last_error and any(k in st.last_error for k in ("401", "403", "402", "invalid_api_key")):
+                        break
 
                 # Record failover if another candidate remains
                 if p_idx < len(candidates) - 1:

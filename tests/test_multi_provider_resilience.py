@@ -543,3 +543,29 @@ def test_bonus_circuit_breaker_half_open_and_budget_cap() -> None:
     mgr.execute_json(agent_name="manager", system_prompt="s", user_payload={}, job_id="j1")
     with pytest.raises(BudgetExceededError):
         mgr.execute_json(agent_name="manager", system_prompt="s", user_payload={}, job_id="j1")
+
+
+def test_bonus_gemini_intra_provider_model_fallback_for_cloud_required_agent() -> None:
+    """Verify Researcher stays on cloud_strong via intra-provider model fallback when primary hits 503."""
+    gem = _StubAdapter(
+        "gemini",
+        model="gemini-3.8-flash",
+        outcomes=[
+            _err("gemini", 503, "high demand"),
+            _err("gemini", 503, "high demand"),
+            {"key_claims": [{"claim": "Tension in cables"}]},
+        ],
+    )
+    gem.fallback_models = ("gemini-3.5-flash-lite",)
+    oll = _StubAdapter("ollama", model="qwen2.5:3b", api_key="", tier="local_light")
+    mgr = MultiProviderManager(
+        adapters={"gemini": gem, "ollama": oll},
+        provider_order=["gemini", "ollama"],
+        retry_policy=RetryPolicy(initial_delay_s=0.01, jitter=False, max_attempts=4),
+        sleep_fn=lambda _: None,
+    )
+    res = mgr.execute_json(agent_name="Researcher", system_prompt="s", user_payload={})
+    assert res["provider"] == "gemini"
+    assert any("switching model gemini-3.8-flash" in e for e in res["failover_events"])
+    assert oll.call_count == 0
+

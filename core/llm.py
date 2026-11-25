@@ -1636,6 +1636,8 @@ class HybridLLMClient(BaseLLMClient):
                             "model": mp_res["model"],
                             "primary_provider": primary_label,
                             "primary_error": str(exc),
+                            "retry_count": mp_res.get("retry_count", 0),
+                            "attempts": mp_res.get("attempts", 1),
                             "failover_events": mp_res["failover_events"],
                             "latency_ms": mp_res["latency_ms"],
                         }
