@@ -722,12 +722,24 @@ def _check_continuity(ctx: dict, motion_plan: list[dict]) -> dict:
         if index < len(transitions) and transitions[index] == "cut"
     )
 
+    # Semantic world continuity: when declarative scene graphs exist, evaluate real
+    # persistent_world_id coherence rather than penalizing legitimate editorial hard cuts
+    # whose legacy keyword motif bucket fluctuated (e.g. life -> air when mentioning CO2).
+    sgs = episode.get("scene_graphs") or []
+    world_ids = [str(sg.get("persistent_world_id") or "") for sg in sgs if isinstance(sg, dict) and sg.get("persistent_world_id")]
+    if world_ids:
+        world_jumps = sum(1 for i in range(1, len(world_ids)) if world_ids[i] != world_ids[i - 1])
+        motif_ok = world_jumps == 0
+    else:
+        world_jumps = None
+        motif_ok = jumps <= LIMITS["continuity_max_unexplained_motif_jumps"] + max(
+            0, len(scenes) - 4
+        )
+
     passed = (
         subject_ratio >= LIMITS["continuity_min_subject_scenes_ratio"]
         and identity_consistent
-        and jumps <= LIMITS["continuity_max_unexplained_motif_jumps"] + max(
-            0, len(scenes) - 4
-        )
+        and motif_ok
     )
 
     evidence = [

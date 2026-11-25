@@ -319,15 +319,20 @@ def _draw_primitive_object(
             for k in range(5):
                 d.line((nodes_t[k][0], y_top, nodes_b[k][0], y_bot), fill=acc, width=5)
                 d.line((nodes_b[k][0], y_bot, nodes_t[k + 1][0], y_top), fill=prim, width=5)
-            # Pulsing load stress nodes
-            pulse = 1.0 + 0.22 * math.sin(t * 10.0)
+            # Stationary steel truss joints; load pulses travel along tension/compression members
             for nx, ny in nodes_t + nodes_b:
-                r_n = 11 * pulse
+                r_n = 11
                 d.ellipse((nx - r_n, ny - r_n, nx + r_n, ny + r_n), fill=sec if ny == y_bot else acc, outline=ink, width=2)
+            for k in range(4):
+                u = (t * 1.15 + k * 0.25) % 1.0
+                px_l = nodes_t[0][0] + u * (nodes_t[-1][0] - nodes_t[0][0])
+                d.ellipse((px_l - 7, y_top - 7, px_l + 7, y_top + 7), fill=ink, outline=sec, width=2)
         else:
-            # establish / force_flow / synthesis: Wide valley gorge suspension bridge with live tension & compression vectors
+            # establish / force_flow / synthesis: Wide valley gorge suspension bridge.
+            # Stationary towers & deck unless explicit oscillation animation is active.
             span_l, span_r = cx - 285 * sc, cx + 285 * sc
-            deck_y = cy + 28 + 5 * math.sin(t * 7.5) * amp
+            deck_sway = (5.0 * math.sin(t * 7.5) * amp) if anim.type == "oscillation" else 0.0
+            deck_y = cy + 28 + deck_sway
             d.polygon([(span_l - 40, deck_y + 12), (span_l + 60, deck_y + 12), (span_l + 95, deck_y + 185), (span_l - 40, deck_y + 185)], fill=(52, 42, 38, 248), outline=prim)
             d.polygon([(span_r + 40, deck_y + 12), (span_r - 60, deck_y + 12), (span_r - 95, deck_y + 185), (span_r + 40, deck_y + 185)], fill=(52, 42, 38, 248), outline=prim)
             d.rectangle((span_l + 60, deck_y + 130, span_r - 60, deck_y + 185), fill=(24, 62, 92, 235))

@@ -3417,13 +3417,16 @@ def build(dest, episode=None):
             # Immutable bundled Water v1.0.0 SHA-256 fixture path only (never used for new production).
             pre_ok = pre_dur > 0.0
         else:
-            from core.duration_policy import HARD_DURATION_LIMIT_SECONDS as _HARD_MAX_S
+            from core.duration_policy import (
+                HARD_DURATION_LIMIT_SECONDS as _HARD_MAX_S,
+                MIN_DELIVERY_DURATION_SECONDS as _HARD_MIN_S,
+            )
             dur_policy = episode.get('duration_policy') if isinstance(episode.get('duration_policy'), dict) else {}
-            d_min = float(dur_policy.get('window_min_seconds', 55.0))
+            d_min = float(dur_policy.get('window_min_seconds', _HARD_MIN_S))
             d_max = float(dur_policy.get('hard_limit_seconds', _HARD_MAX_S))
             pre_ok = d_min <= pre_dur <= d_max
         if not pre_ok:
-            raise ValueError(f'Narration outside delivery window ({pre_dur:.2f}s; must be <= {d_max if episode is not None else 135.0:.2f}s)')
+            raise ValueError(f'Narration outside delivery window ({pre_dur:.2f}s; must be within [{d_min if episode is not None else 60.0:.2f}s, {d_max if episode is not None else 90.0:.2f}s])')
 
         reused_scenes = []
         rendered_scenes = []

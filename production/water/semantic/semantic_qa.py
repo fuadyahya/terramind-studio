@@ -23,6 +23,7 @@ from production.water.semantic.scene_graph import SceneGraph
 
 
 DEFECT_CATEGORIES = frozenset({
+    "wrong_domain",
     "wrong_object",
     "wrong_action",
     "wrong_environment",
@@ -35,7 +36,33 @@ DEFECT_CATEGORIES = frozenset({
     "incomplete_concept_explanation",
     "repetitive_composition",
     "unjustified_generic_fallback",
+    "unjustified_object_motion",
+    "unrelated_legacy_renderer",
 })
+
+# Naturally stationary object types that must NOT oscillate/rotate/translate unless
+# narration explicitly describes a physical force moving them.
+STATIONARY_OBJECT_TYPES = frozenset({
+    "structural_bridge",
+    "urban_building",
+    "historical_road",
+    "seismograph",
+    "biological_cell",
+    "mountain",
+    "rock_layer",
+    "abstract_concept",
+})
+
+_DOMAIN_COMPAT_GROUPS: dict[str, frozenset[str]] = {
+    "engineering": frozenset({"engineering", "science", "physics"}),
+    "biology": frozenset({"biology", "science", "medicine"}),
+    "geophysics": frozenset({"geophysics", "geology", "science", "technology"}),
+    "geology": frozenset({"geology", "geophysics", "science", "energy"}),
+    "energy": frozenset({"energy", "geology", "engineering", "science"}),
+    "space": frozenset({"space", "science", "physics"}),
+    "history": frozenset({"history"}),
+    "science": frozenset({"science", "geophysics", "geology", "biology", "physics", "engineering", "space"}),
+}
 
 
 @dataclass
@@ -91,8 +118,10 @@ def evaluate_segment_semantic_qa(
     prev_scene_graph: SceneGraph | None = None,
     verify_pixels: bool = True,
     pal: dict[str, str] | None = None,
+    episode_domain: str = "",
+    bound_renderer: str = "",
 ) -> SegmentSemanticQAResult:
-    """Run Levels 1–5 Semantic Visual QA on a single (alignment, scene_graph) pair."""
+    """Run Levels 1–5 & Three Independent QA Gates (A: Semantic, B: Animation/Motion, C: Rendered Visual)."""
     reg = registry or get_default_registry()
     defects: list[SemanticDefect] = []
     evidence: list[str] = []
@@ -103,17 +132,44 @@ def evaluate_segment_semantic_qa(
     for err in struct_errs:
         defects.append(SemanticDefect("incomplete_concept_explanation", "blocking", alignment.segment_id, err))
 
-    # --- Level 2: Semantic compatibility, negative exclusions, caption & action checks ---
+    # --- Gate A (Level 2): Semantic planning, episode-domain coherence, asset & action checks ---
     concept = alignment.primary_concept
     l2_pass = True
     if not alignment.selected_assets and not scene_graph.objects:
         l2_pass = False
         defects.append(SemanticDefect("missing_primary_object", "blocking", alignment.segment_id, "No selected asset or scene object"))
 
+    # Episode-domain coherence guard: prevent cross-domain hijack (e.g. biology leaf in engineering bridge)
+    ep_dom = str(episode_domain or "").lower().strip()
+    seg_dom = str(concept.hierarchy.domain or "").lower().strip()
+    if ep_dom and seg_dom and ep_dom in _DOMAIN_COMPAT_GROUPS:
+        allowed_doms = _DOMAIN_COMPAT_GROUPS[ep_dom]
+        if seg_dom not in allowed_doms:
+            l2_pass = False
+            defects.append(
+                SemanticDefect(
+                    "wrong_domain",
+                    "blocking",
+                    alignment.segment_id,
+                    f"Segment domain '{seg_dom}' leaks outside episode domain '{ep_dom}'",
+                )
+            )
+
     for aid in alignment.selected_assets:
         base_aid = str(aid).partition(":")[0]
         asset = reg.get(base_aid)
         if asset is None:
+            continue
+        if ep_dom and ep_dom in asset.negative_domains:
+            l2_pass = False
+            defects.append(
+                SemanticDefect(
+                    "wrong_domain",
+                    "blocking",
+                    alignment.segment_id,
+                    f"Asset '{base_aid}' explicitly excludes episode domain '{ep_dom}'",
+                )
+            )
             continue
         match = reg.score_asset(asset, concept)
         if not match.compatible:
@@ -142,6 +198,36 @@ def evaluate_segment_semantic_qa(
                         act_reason,
                     )
                 )
+
+    # --- Gate B: Animation execution & Natural Object Behavior validation (Principle 3) ---
+    justified_structural_motion = bool(
+        set(concept.actions) & {"buildings_oscillate_laterally", "fault_rupture_slip"}
+    )
+    for obj in scene_graph.objects:
+        if obj.object_type in STATIONARY_OBJECT_TYPES:
+            if obj.animation.type in ("oscillation", "rotation", "scaling", "translation") and not justified_structural_motion:
+                l2_pass = False
+                defects.append(
+                    SemanticDefect(
+                        "unjustified_object_motion",
+                        "blocking",
+                        alignment.segment_id,
+                        f"Stationary object '{obj.id}' ({obj.object_type}) has unjustified animation '{obj.animation.type}'",
+                    )
+                )
+
+    # --- Gate C (Renderer Integrity): Block unrouted legacy composed:* panels ---
+    effective_renderer = str(bound_renderer or scene_graph.specialized_renderer or "")
+    if effective_renderer.startswith("composed:"):
+        l2_pass = False
+        defects.append(
+            SemanticDefect(
+                "unrelated_legacy_renderer",
+                "blocking",
+                alignment.segment_id,
+                f"Unvalidated legacy renderer '{effective_renderer}' bypassed semantic declarative routing",
+            )
+        )
 
     # Caption vs narration mismatch check
     narr_words = {w for w in alignment.narration.lower().split() if len(w) >= 4}
@@ -257,8 +343,15 @@ def evaluate_episode_semantic_qa(
     registry: SemanticAssetRegistry | None = None,
     verify_pixels: bool = True,
     pal: dict[str, str] | None = None,
+    asset_selection_report: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run full 5-level Semantic Visual QA across all episode segments."""
+    """Run full 5-level & 3-gate (A: Semantic, B: Animation/Motion, C: Rendered Visual) QA across all segments."""
+    bound_by_id: dict[str, str] = {}
+    if isinstance(asset_selection_report, dict):
+        for row in asset_selection_report.get("selections") or []:
+            if isinstance(row, dict) and row.get("shot_id"):
+                bound_by_id[str(row["shot_id"])] = str(row.get("final_renderer") or "")
+
     results: list[SegmentSemanticQAResult] = []
     prev_sg: SceneGraph | None = None
     for seg, sg in zip(plan.segments, scene_graphs):
@@ -269,25 +362,35 @@ def evaluate_episode_semantic_qa(
             prev_scene_graph=prev_sg,
             verify_pixels=verify_pixels,
             pal=pal,
+            episode_domain=plan.inferred_domain,
+            bound_renderer=bound_by_id.get(seg.segment_id, ""),
         )
         results.append(res)
         prev_sg = sg
 
     failed = [r for r in results if r.status == "FAILED"]
     review_needed = [r for r in results if r.human_review_required]
+    blocking_total = sum(1 for r in results for d in r.defects if d.severity == "blocking")
     avg_score = sum(r.score for r in results) / max(1, len(results))
     avg_conf = sum(r.confidence for r in results) / max(1, len(results))
 
-    # Never hide low-confidence or failed scenes behind a high overall score!
-    if failed:
+    # Strict rule: a perfect score (or >= 4.0) is IMPOSSIBLE while any blocking defect exists!
+    if blocking_total > 0:
+        avg_score = min(avg_score, 3.8)
+
+    if failed or blocking_total > 0:
         overall_status = "FAILED"
     elif review_needed:
         overall_status = "NEEDS_HUMAN_REVIEW"
     else:
         overall_status = "PASSED"
 
+    gate_a_defects = [d for r in results for d in r.defects if d.severity == "blocking" and d.category in ("wrong_domain", "wrong_object", "wrong_action", "wrong_environment", "caption_visual_mismatch")]
+    gate_b_defects = [d for r in results for d in r.defects if d.severity == "blocking" and d.category in ("unjustified_object_motion", "incorrect_stage_transition")]
+    gate_c_defects = [d for r in results for d in r.defects if d.severity == "blocking" and d.category in ("unrelated_legacy_renderer", "missing_primary_object", "contradictory_visual")]
+
     return {
-        "standard": "TerraMind Semantic Visual QA v1.0",
+        "standard": "TerraMind Semantic & Animation QA v2.0 (3-Gate)",
         "topic": plan.topic,
         "inferred_domain": plan.inferred_domain,
         "status": overall_status,
@@ -298,8 +401,61 @@ def evaluate_episode_semantic_qa(
         "segments_passed": sum(1 for r in results if r.status == "PASSED"),
         "segments_needing_review": [r.segment_id for r in review_needed],
         "segments_failed": [r.segment_id for r in failed],
-        "blocking_defect_count": sum(1 for r in results for d in r.defects if d.severity == "blocking"),
+        "blocking_defect_count": blocking_total,
+        "gates": {
+            "gate_a_semantic_planning": {"passed": len(gate_a_defects) == 0, "blocking_defects": len(gate_a_defects)},
+            "gate_b_animation_execution": {"passed": len(gate_b_defects) == 0, "blocking_defects": len(gate_b_defects)},
+            "gate_c_rendered_visual": {"passed": len(gate_c_defects) == 0, "blocking_defects": len(gate_c_defects)},
+        },
         "segments": [r.to_dict() for r in results],
+    }
+
+
+def build_animation_qa_report(
+    plan: EpisodeSemanticPlan,
+    scene_graphs: list[SceneGraph],
+    semantic_qa_report: dict[str, Any],
+) -> dict[str, Any]:
+    """Build dedicated Gate B Animation Execution & Natural Motion QA report (`animation_qa.json`)."""
+    qa_by_id = {s["segment_id"]: s for s in semantic_qa_report.get("segments") or []}
+    segment_rows: list[dict[str, Any]] = []
+    blocking_count = 0
+    for seg, sg in zip(plan.segments, scene_graphs):
+        qa_entry = qa_by_id.get(seg.segment_id, {})
+        motion_defects = [
+            d for d in (qa_entry.get("defects") or [])
+            if d.get("category") in ("unjustified_object_motion", "wrong_action", "incorrect_stage_transition")
+        ]
+        if any(d.get("severity") == "blocking" for d in motion_defects):
+            blocking_count += 1
+        segment_rows.append({
+            "segment_id": seg.segment_id,
+            "narration": seg.narration,
+            "intended_action": seg.intended_visual_action,
+            "camera_movement": sg.camera.movement,
+            "objects": [
+                {
+                    "id": o.id,
+                    "object_type": o.object_type,
+                    "motion_class": getattr(o, "motion_class", "stationary"),
+                    "animation_type": o.animation.type,
+                    "amplitude": o.animation.amplitude,
+                }
+                for o in sg.objects
+            ],
+            "stationary_objects_respected": not any(d.get("category") == "unjustified_object_motion" for d in motion_defects),
+            "defects": motion_defects,
+            "status": "FAILED" if any(d.get("severity") == "blocking" for d in motion_defects) else "PASSED",
+        })
+    return {
+        "standard": "TerraMind Animation QA v1.0 (Natural Object Behavior & Sync)",
+        "topic": plan.topic,
+        "inferred_domain": plan.inferred_domain,
+        "status": "FAILED" if blocking_count > 0 else "PASSED",
+        "segments_total": len(segment_rows),
+        "segments_passed": sum(1 for r in segment_rows if r["status"] == "PASSED"),
+        "blocking_defect_count": blocking_count,
+        "segments": segment_rows,
     }
 
 

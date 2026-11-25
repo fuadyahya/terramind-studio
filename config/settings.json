@@ -2,10 +2,10 @@
   "studio_name": "TerraMind AI Content Factory",
   "tagline": "Big Questions. Tiny Videos.",
   "language": "English",
-  "max_video_duration_seconds": 135,
-  "target_duration_seconds": 115,
-  "target_words_min": 260,
-  "target_words_max": 345,
+  "max_video_duration_seconds": 90,
+  "target_duration_seconds": 80,
+  "target_words_min": 185,
+  "target_words_max": 218,
   "daily_target": 3,
   "content_pillars": [
     "science",
@@ -137,13 +137,13 @@
     "quantize": false,
     "target_lufs": -16.0,
     "true_peak_dbfs": -2.0,
-    "duration_tolerance_seconds": 5,
+    "duration_tolerance_seconds": 15,
     "temperature": 0.46,
     "speech_rate": 0.92,
     "eos_threshold": -4.0,
     "frames_after_eos": 4
   },
-  "target_duration_min_seconds": 100,
-  "target_duration_max_seconds": 130,
-  "hard_duration_limit_seconds": 135
+  "target_duration_min_seconds": 75,
+  "target_duration_max_seconds": 85,
+  "hard_duration_limit_seconds": 90
 }

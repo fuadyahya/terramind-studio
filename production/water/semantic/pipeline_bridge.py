@@ -31,7 +31,11 @@ from production.water.semantic.scene_graph import (
     SceneLabel,
     SceneObject,
 )
-from production.water.semantic.semantic_qa import build_semantic_review_pack, evaluate_episode_semantic_qa
+from production.water.semantic.semantic_qa import (
+    build_animation_qa_report,
+    build_semantic_review_pack,
+    evaluate_episode_semantic_qa,
+)
 
 
 def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
@@ -71,6 +75,7 @@ def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
                 ),
                 relationships=rels,
                 properties=dict(od.get("properties") or {}),
+                motion_class=str(od.get("motion_class") or "stationary"),
             )
         )
     labels = [
@@ -171,13 +176,18 @@ def attach_semantic_plan_to_episode(
             reg_asset = reg.get(base_r)
 
             # Determine whether to route this shot through the declarative renderer:
-            # 1) Genuinely new topic with no dedicated cinematic_2d family -> declarative SceneGraph!
+            # 1) Genuinely new topic with no dedicated cinematic_2d family -> declarative SceneGraph
+            #    (NEVER silently fall through to unvalidated legacy `composed:*` panels!)
             # 2) Existing shot violates SemanticAssetRegistry negative compatibility -> replace!
             neg_violation = (
                 reg_asset is not None
                 and bool(reg.check_negative_compatibility(reg_asset, seg.primary_concept))
             )
-            use_declarative = (specialized_family is None and sg.specialized_renderer is None) or neg_violation
+            is_legacy_composed = orig_r.startswith("composed:")
+            use_declarative = (
+                (specialized_family is None and (sg.specialized_renderer is None or is_legacy_composed))
+                or neg_violation
+            )
 
             if use_declarative:
                 sh["shot_renderer"] = f"semantic:{sg.scene_id}"
@@ -185,12 +195,27 @@ def attach_semantic_plan_to_episode(
                 sh["generation_method"] = "universal_semantic_declarative"
                 sh["environment"] = sg.environment.environment_id
                 sh["main_subject"] = seg.primary_concept.concept.replace("_", " ")
-                sh["semantic_override_reason"] = "negative_compatibility_blocked" if neg_violation else "new_topic_declarative_composition"
+                sh["semantic_override_reason"] = (
+                    "negative_compatibility_blocked"
+                    if neg_violation
+                    else ("legacy_composed_blocked" if is_legacy_composed else "new_topic_declarative_composition")
+                )
+                sg.specialized_renderer = None
+                if sg.resolution_strategy == "specialized_asset":
+                    sg.resolution_strategy = "composed_primitive"
+            elif sg.specialized_renderer and (specialized_family is None or is_legacy_composed):
+                sh["shot_renderer"] = sg.specialized_renderer
             elif specialized_family is not None and not sg.specialized_renderer:
-                # Specialized topic shot using an Atlas/cinematic_2d renderer outside registry subset:
-                # record its actual renderer binding honestly in the scene graph for QA traceability.
-                sg.specialized_renderer = orig_r
-                sg.resolution_strategy = "specialized_asset"
+                if is_legacy_composed:
+                    sh["shot_renderer"] = f"semantic:{sg.scene_id}"
+                    sh["is_generic_fallback"] = False
+                    sh["generation_method"] = "universal_semantic_declarative"
+                    sg.resolution_strategy = "composed_primitive"
+                else:
+                    # Specialized topic shot using an Atlas/cinematic_2d renderer outside registry subset:
+                    # record its actual renderer binding honestly in the scene graph for QA traceability.
+                    sg.specialized_renderer = orig_r
+                    sg.resolution_strategy = "specialized_asset"
 
             sh["semantic_alignment"] = seg.to_dict()
             sh["scene_graph"] = sg.to_dict()
@@ -356,17 +381,31 @@ def run_production_semantic_qa(
                 if val.get("semantic_status"):
                     seg_obj.semantic_status = str(val["semantic_status"])
 
-    qa_report = evaluate_episode_semantic_qa(plan, sgs, verify_pixels=False)
+    asset_sel_report = None
+    if (job_dir / "asset_selection_report.json").is_file():
+        asset_sel_report = json.loads((job_dir / "asset_selection_report.json").read_text(encoding="utf-8"))
+
+    qa_report = evaluate_episode_semantic_qa(
+        plan,
+        sgs,
+        verify_pixels=False,
+        asset_selection_report=asset_sel_report,
+    )
     dom_val = validate_episode_with_domain_adapter(plan, sgs)
     qa_report["domain_adapter"] = dom_val.to_dict()
     if not dom_val.passed:
         qa_report["status"] = "FAILED"
         qa_report["blocking_defect_count"] += len(dom_val.issues)
+        qa_report["overall_score_out_of_5"] = min(float(qa_report.get("overall_score_out_of_5", 5.0)), 3.8)
+
+    anim_qa_report = build_animation_qa_report(plan, sgs, qa_report)
+    (job_dir / "animation_qa.json").write_text(json.dumps(anim_qa_report, indent=2), encoding="utf-8")
+    qa_report["animation_qa_status"] = anim_qa_report["status"]
 
     # Independent decoded-frame verification on actual film.mp4 (never trust planner metadata alone!)
     film_path = job_dir / "film.mp4"
     decoded_checks = []
-    if verify_decoded_video and film_path.is_file():
+    if verify_decoded_video and film_path.is_file() and film_path.stat().st_size >= 4096:
         step = max(1, len(sgs) // 6)
         for idx in range(0, len(sgs), step):
             sg = sgs[idx]

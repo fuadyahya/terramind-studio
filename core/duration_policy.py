@@ -1,13 +1,13 @@
-"""Centralized strict < 90-second duration policy and calibrated estimator for TerraMind.
+"""Centralized 60–90 second inclusive duration policy and calibrated estimator for TerraMind.
 
 Authoritative global policy (single source of truth across config, agents, storyboard,
 TTS, renderer, Technical QA, Creative QA, Publishing, UI):
-  - Hard maximum duration:  strictly UNDER 90.00 s (`duration < 90.0`, ZERO allowed overshoot;
-                            videos reaching 90.00 s or more are REJECTED)
-  - Target duration:        80.0 s  (sweet spot: 75.0 - 85.0 s, delivery window 70.0 - <90.0 s)
-  - Target spoken words:    185 - 218 words (~2.78 words/sec at speech_rate 0.92 + ~2.12s render padding)
-  - Any final video reaching or exceeding 90.00 s, or missing valid positive duration metadata,
-    MUST FAIL Technical QA and is blocked from publication dispatch.
+  - Minimum duration:       60.00 s (inclusive: 60.0 s ACCEPT, 59.0 s REJECT)
+  - Ideal target duration:  80.0 s  (sweet spot: 75.0 - 85.0 s)
+  - Hard maximum duration:  90.00 s (inclusive: 90.0 s ACCEPT, 90.01 s / 91.0 s REJECT)
+  - Target spoken words:    185 - 218 words (~2.35-2.78 words/sec at speech_rate 0.92 + ~2.12s render padding)
+  - Any final video shorter than 60.00 s or longer than 90.00 s, or missing valid positive
+    duration metadata, MUST FAIL Technical QA and is blocked from publication dispatch.
   - The obsolete 100-130s / 95-135s production specification is completely retired.
 """
 from __future__ import annotations
@@ -16,17 +16,17 @@ import math
 import re
 from typing import Any
 
-MAX_VIDEO_DURATION_SECONDS: float = 135.0
+MAX_VIDEO_DURATION_SECONDS: float = 90.0
 HARD_DURATION_LIMIT_SECONDS: float = MAX_VIDEO_DURATION_SECONDS
-TARGET_DURATION_SECONDS: float = 115.0
-TARGET_DURATION_MIN_SECONDS: float = 100.0
-TARGET_DURATION_MAX_SECONDS: float = 130.0
-MIN_DELIVERY_DURATION_SECONDS: float = 95.0
+TARGET_DURATION_SECONDS: float = 80.0
+TARGET_DURATION_MIN_SECONDS: float = 75.0
+TARGET_DURATION_MAX_SECONDS: float = 85.0
+MIN_DELIVERY_DURATION_SECONDS: float = 60.0
 ALLOWED_OVERSHOOT_SECONDS: float = 0.0
-DEFAULT_DURATION_TOLERANCE_SECONDS: float = 5.0
+DEFAULT_DURATION_TOLERANCE_SECONDS: float = 15.0
 
-TARGET_WORDS_MIN: int = 260
-TARGET_WORDS_MAX: int = 345
+TARGET_WORDS_MIN: int = 185
+TARGET_WORDS_MAX: int = 218
 DEFAULT_SPEECH_RATE: float = 0.92
 BASE_POCKET_TTS_WPS: float = 3.02  # Empirically measured on live Pocket TTS 'alba' voice
 
@@ -73,7 +73,7 @@ def resolve_duration_policy(settings: dict[str, Any] | None = None) -> dict[str,
     min_s = min(min_s, max_s)
     target_s = min(max(target_s, min_s), max_s)
 
-    window_min = max(10.0, min_s - tol)
+    window_min = max(MIN_DELIVERY_DURATION_SECONDS, min_s - tol)
     window_max = min(hard_limit, max_s + tol)
 
     words_min = int(cfg.get("target_words_min") or TARGET_WORDS_MIN)
@@ -158,15 +158,49 @@ def estimate_narration_duration_seconds(
     }
 
 
+def check_duration_window(
+    duration_seconds: float | None,
+    *,
+    min_seconds: float = MIN_DELIVERY_DURATION_SECONDS,
+    max_seconds: float = MAX_VIDEO_DURATION_SECONDS,
+) -> dict[str, Any]:
+    """Inclusive 60–90s duration window check (59s REJECT, 60s ACCEPT, 90s ACCEPT, 91s REJECT)."""
+    lo = float(min_seconds)
+    hi = float(max_seconds)
+    try:
+        dur = float(duration_seconds) if duration_seconds is not None else float("nan")
+    except (TypeError, ValueError):
+        dur = float("nan")
+    if not math.isfinite(dur) or dur <= 0.0:
+        return {
+            "passed": False,
+            "duration_seconds": None,
+            "min_seconds": round(lo, 2),
+            "max_seconds": round(hi, 2),
+            "reason": "Duration metadata is missing, zero, or non-finite.",
+        }
+    passed = lo <= dur <= hi
+    if dur < lo:
+        reason = f"DURATION BELOW MINIMUM: {dur:.2f}s < {lo:.2f}s (must be >= {lo:.2f}s)."
+    elif dur > hi:
+        reason = f"DURATION ABOVE MAXIMUM: {dur:.2f}s > {hi:.2f}s (must be <= {hi:.2f}s)."
+    else:
+        reason = f"Duration {dur:.2f}s is within the inclusive [{lo:.2f}s, {hi:.2f}s] window."
+    return {
+        "passed": passed,
+        "duration_seconds": round(dur, 4),
+        "min_seconds": round(lo, 2),
+        "max_seconds": round(hi, 2),
+        "reason": reason,
+    }
+
+
 def check_hard_duration_limit(
     duration_seconds: float | None,
     *,
     hard_limit_seconds: float = MAX_VIDEO_DURATION_SECONDS,
 ) -> dict[str, Any]:
-    """Strict exclusive under-90s hard-ceiling check with ZERO allowed overshoot.
-
-    89.99 s passes; 90.00 s, 90.01 s, and above FAIL; missing/zero/non-finite duration FAILS.
-    """
+    """Inclusive upper-bound duration check (90.00s ACCEPT; > 90.00s REJECT)."""
     limit = float(hard_limit_seconds)
     try:
         dur = float(duration_seconds) if duration_seconds is not None else float("nan")

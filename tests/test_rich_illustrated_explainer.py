@@ -312,7 +312,7 @@ def test_creative_qa_32_and_strict_under_90s_policy():
     assert ok_card["visual_quality_assessment"]["criteria"]["scene_diversity"]["mean_pairwise_dhash_dissimilarity"] is not None
     assert ok_card["generic_fallback_audit"]["pass"] is True
 
-    fail_card = _run_score("90.00")
+    fail_card = _run_score("90.01")
     assert fail_card["acceptance_targets"]["within_90s_hard_limit"] is False
     assert fail_card["visual_quality_assessment"]["criteria"]["duration_policy"]["pass"] is False
 

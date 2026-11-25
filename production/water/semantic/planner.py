@@ -43,7 +43,9 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.48),
-                animation=AnimationSpec(type="particle_motion", amplitude=1.0, frequency=1.0),
+                motion_class="stationary",
+                animation=AnimationSpec(type="static", amplitude=0.0, frequency=1.0),
+                properties={"internal_process": "photons_and_molecular_transport"},
             )
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
@@ -57,12 +59,17 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.50),
-                animation=AnimationSpec(type="progressive_reveal", amplitude=1.0, frequency=1.0),
+                motion_class="stationary",
+                animation=AnimationSpec(type="progressive_reveal", amplitude=0.0, frequency=1.0),
             )
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.73), accent=True))
         cam_move = "pan_right"
     elif "structural_bridge" in ent_types or domain == "engineering":
+        # Principle 3 (Natural Object Behavior): Bridge towers, deck, and anchorage remain
+        # stationary unless narration explicitly describes seismic/storm swaying; dynamism comes
+        # from camera motion + moving force/load vectors along the cables and towers.
+        explicit_sway = "buildings_oscillate_laterally" in actions
         objs.append(
             SceneObject(
                 id="primary_bridge",
@@ -71,7 +78,12 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.48),
-                animation=AnimationSpec(type="oscillation", amplitude=0.6, frequency=1.0),
+                motion_class="moving" if explicit_sway else "stationary",
+                animation=(
+                    AnimationSpec(type="oscillation", amplitude=0.45, frequency=1.0)
+                    if explicit_sway
+                    else AnimationSpec(type="static", amplitude=0.0, frequency=1.0)
+                ),
             )
         )
         objs.append(
@@ -82,6 +94,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="indicator",
                 layer=2,
                 position=(0.5, 0.64),
+                motion_class="moving",
                 relationships=[ObjectRelationship(type="interacting_with", target="primary_bridge", strength=0.4)],
                 animation=AnimationSpec(type="translation", amplitude=0.4, frequency=1.0, direction=(1.0, 0.0)),
             )
@@ -97,6 +110,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="secondary",
                 layer=0,
                 position=(0.5, 0.56),
+                motion_class="moving",
                 animation=AnimationSpec(type="wave_propagation", amplitude=1.2, frequency=1.2),
             )
         )
@@ -108,6 +122,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.54),
+                motion_class="moving",
                 relationships=[ObjectRelationship(type="above", target="ground_wave", strength=0.3)],
                 animation=AnimationSpec(type="oscillation", amplitude=1.3, frequency=1.2),
             )
@@ -123,6 +138,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.46),
+                motion_class="moving",
                 animation=AnimationSpec(type="rotation", amplitude=1.0, frequency=1.0),
             )
         )
@@ -137,6 +153,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.48),
+                motion_class="moving",
                 animation=AnimationSpec(type="wave_propagation", amplitude=1.0, frequency=1.1),
             )
         )
@@ -148,6 +165,7 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="secondary",
                 layer=2,
                 position=(0.5, 0.50),
+                motion_class="moving",
                 relationships=[ObjectRelationship(type="causing_movement_in", target="wave_front", strength=0.5)],
                 animation=AnimationSpec(type="particle_motion", amplitude=0.9, frequency=1.0),
             )
@@ -164,7 +182,8 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
                 role="primary",
                 layer=1,
                 position=(0.5, 0.48),
-                animation=AnimationSpec(type="progressive_reveal", amplitude=0.8, frequency=1.0),
+                motion_class="stationary",
+                animation=AnimationSpec(type="progressive_reveal", amplitude=0.0, frequency=1.0),
             )
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.72), accent=False))
@@ -255,7 +274,22 @@ def plan_segment_scene(
     if not matches and prev_asset_id:
         matches = reg.retrieve(concept, allow_neutral=False, limit=5)
 
-    best_spec = next((m for m in matches if m.asset.category == "specialized_renderer" and m.score >= 7.0), None)
+    # Filter specialized renderers by strict action compatibility so we never pick an
+    # action-mismatched specialized asset (e.g. wave diagram on a sensor_detection segment).
+    def _spec_action_ok(m: Any) -> bool:
+        ok, _reason = reg.check_action_compatibility(m.asset, concept)
+        return ok
+
+    best_spec = next(
+        (m for m in matches if m.asset.category == "specialized_renderer" and m.score >= 7.0 and _spec_action_ok(m)),
+        None,
+    )
+    if best_spec is None and prev_asset_id:
+        all_matches = reg.retrieve(concept, allow_neutral=False, limit=5)
+        best_spec = next(
+            (m for m in all_matches if m.asset.category == "specialized_renderer" and m.score >= 7.0 and _spec_action_ok(m)),
+            None,
+        )
     if best_spec is not None:
         r_bind = best_spec.asset.renderer_binding or best_spec.asset.asset_id
         if stage_suffix and prev_asset_id == best_spec.asset.asset_id:

@@ -626,7 +626,7 @@ class TestProductionWiring(unittest.TestCase):
                                          jobs_root=self.tmp / "jobs")
         self.assertFalse(pipeline.demo)                      # real mode default
         self.assertEqual(pipeline.voice_backend, "pocket_tts")  # real TTS default
-        self.assertEqual(pipeline._delivery_window(), (70.0, 90.0))
+        self.assertEqual(pipeline._delivery_window(), (60.0, 90.0))
         self.assertEqual(self.settings["max_video_duration_seconds"], 90)
         self.assertEqual(self.settings["target_duration_min_seconds"], 75)
         self.assertEqual(self.settings["target_duration_max_seconds"], 85)

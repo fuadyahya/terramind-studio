@@ -1669,7 +1669,7 @@ class ScreeningRoomPipeline:
                 # Clean up raw intermediate takes now that final takes are finalized
                 for raw_file in (self.job_dir / "takes").glob("take*_raw.wav"):
                     raw_file.unlink(missing_ok=True)
-                if not (window_min <= estimated_video < window_max):
+                if not (window_min <= estimated_video <= window_max):
                     manual_hint = (
                         " Your manual script was NOT altered automatically; please shorten or edit your script and retry."
                         if is_manual_mode
@@ -1679,8 +1679,8 @@ class ScreeningRoomPipeline:
                         "takes",
                         f"Narration totals {sum(durations):.1f}s of audio "
                         f"(~{estimated_video:.1f}s video with breaths), outside the "
-                        f"delivery window [{window_min:.0f}, <{window_max:.0f})s "
-                        f"(strict ceiling < {policy['hard_limit_seconds']:.0f}s)."
+                        f"delivery window [{window_min:.0f}, {window_max:.0f}]s "
+                        f"(ceiling <= {policy['hard_limit_seconds']:.0f}s)."
                         f"{manual_hint}",
                         error_type="DurationGate",
                     )

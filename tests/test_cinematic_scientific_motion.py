@@ -69,11 +69,11 @@ def _mean_pixel_diff(im_a: Image.Image, im_b: Image.Image) -> float:
 
 
 def test_phase0_strict_under_90s_and_word_calibration():
-    assert MAX_DURATION_S < 90.0
+    assert MAX_DURATION_S <= 90.0
     assert TARGET_WORDS_MIN == 185
     assert TARGET_WORDS_MAX == 218
     assert check_hard_duration_limit(89.99)["passed"] is True
-    assert check_hard_duration_limit(90.00)["passed"] is False
+    assert check_hard_duration_limit(90.00)["passed"] is True
     assert check_hard_duration_limit(90.01)["passed"] is False
 
     # Calibrated word bounds at speech_rate 0.92 with natural 15-word sentences stay cleanly under 90s

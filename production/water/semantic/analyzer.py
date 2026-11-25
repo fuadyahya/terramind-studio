@@ -86,50 +86,72 @@ def _slugify(text: str, max_words: int = 4) -> str:
     return "_".join(filtered) if filtered else "general_concept"
 
 
-def _infer_domain_and_mode(topic: str, pillar: str, low_text: str, entities: list[SemanticEntity]) -> tuple[str, str, str, str]:
-    """Return (domain, subdomain, spatial_context, explanation_mode)."""
-    combined = f"{topic} {low_text}".lower()
-    ent_types = {e.canonical_type for e in entities}
-
-    if any(k in combined for k in ("earthquake", "seismic", "p-wave", "s-wave", "seismograph", "hypocenter", "epicenter")):
+def _match_domain_rules(text: str, topic: str, pillar: str, ent_types: set[str]) -> tuple[str, str, str, str] | None:
+    """Match canonical domain rules against a target string (topic-first, then full context)."""
+    if any(k in text for k in ("earthquake", "seismic", "p-wave", "s-wave", "seismograph", "hypocenter", "epicenter")):
         spatial = "urban_valley" if ("urban_building" in ent_types or "valley" in ent_types) else (
             "seismic_observatory" if "seismograph" in ent_types else "subsurface_crust"
         )
         mode = "physical_mechanism" if "seismic_wave" in ent_types else "cinematic_illustration"
         return "geophysics", "seismology", spatial, mode
 
-    if any(k in combined for k in ("slab pull", "subduction", "spreading ridge", "tectonic plate", "bolt")):
+    if any(k in text for k in ("slab pull", "subduction", "spreading ridge", "tectonic plate", "bolt")):
         return "geophysics", "plate_tectonics", "oceanic_lithosphere", "physical_mechanism"
 
-    if any(k in combined for k in ("reservoir", "anticline", "porous", "caprock", "sandstone")):
+    if any(k in text for k in ("reservoir", "anticline", "porous", "caprock", "sandstone")):
         return "geology", "petroleum_reservoir", "subsurface_geological_cross_section", "scientific_diagram"
 
-    if any(k in combined for k in ("offshore", "fpso", "subsea", "drilling rig", "wellhead", "separator", "oil and gas")):
+    if any(k in text for k in ("offshore", "fpso", "subsea", "drilling rig", "wellhead", "separator", "oil and gas")):
         return "energy", "offshore_oil_gas", "marine_industrial_platform", "industrial_process"
 
-    if any(k in combined for k in ("satellite", "orbit", "spacecraft", "angular momentum", "planet", "gravity")):
+    if any(k in text for k in ("satellite", "orbit", "spacecraft", "angular momentum", "planet", "gravity")):
         return "space", "orbital_mechanics", "earth_orbital_space", "space_visualization"
 
-    if any(k in combined for k in ("water cycle", "evaporat", "condens", "watershed", "precipitation", "rainfall")):
+    if any(k in text for k in ("water cycle", "evaporat", "condens", "watershed", "precipitation", "rainfall", "ocean water")):
         return "science", "hydrology", "ocean_atmosphere_watershed", "physical_mechanism"
 
-    if any(k in combined for k in ("rome", "roman", "ancient", "medieval", "empire", "aqueduct", "silk road", "printing press", "gutenberg", "pyramid", "cathedral", "century", "history")) or pillar.lower() == "history":
+    if any(k in text for k in ("rome", "roman", "ancient", "medieval", "empire", "aqueduct", "silk road", "printing press", "gutenberg", "pyramid", "cathedral", "century", "history")) or pillar.lower() == "history":
         return "history", _slugify(topic, 2), "historical_environment", "historical_reconstruction"
 
-    if any(k in combined for k in ("semiconductor", "transistor", "mosfet", "silicon", "microchip", "wafer")):
+    if any(k in text for k in ("semiconductor", "transistor", "mosfet", "silicon", "microchip", "wafer")):
         return "technology", "semiconductors", "microelectronic_chamber", "scientific_diagram"
 
-    if any(k in combined for k in ("photosynthes", "chloroplast", "chlorophyll", "leaf", "plant", "cell", "dna", "enzyme", "neuron", "heart")):
-        return "biology", _slugify(topic, 2), "biological_cross_section", "physical_mechanism"
-
-    if any(k in combined for k in ("bridge", "suspension", "truss", "arch", "engineering", "turbine", "engine", "battery")):
+    if any(k in text for k in ("bridge", "suspension", "truss", "arch", "engineering", "turbine", "engine", "battery")):
         return "engineering", _slugify(topic, 2), "structural_diagram", "physical_mechanism"
 
-    if any(k in combined for k in ("volcano", "magma", "lava", "caldera", "eruption")):
+    if any(k in text for k in ("photosynthes", "chloroplast", "chlorophyll", "leaf", "plant", "cell", "dna", "enzyme", "neuron", "heart")):
+        return "biology", _slugify(topic, 2), "biological_cross_section", "physical_mechanism"
+
+    if any(k in text for k in ("volcano", "magma", "lava", "caldera", "eruption")):
         return "geology", "volcanology", "volcanic_cross_section", "physical_mechanism"
 
-    # Truly open-ended fallback for any unseen topic
-    dom = pillar.lower().strip() or "science"
+    return None
+
+
+def _infer_domain_and_mode(
+    topic: str,
+    pillar: str,
+    low_text: str,
+    entities: list[SemanticEntity],
+    episode_domain: str = "",
+) -> tuple[str, str, str, str]:
+    """Return (domain, subdomain, spatial_context, explanation_mode) with topic-first precedence."""
+    ent_types = {e.canonical_type for e in entities}
+    topic_low = str(topic or "").lower().strip()
+    if topic_low:
+        topic_hit = _match_domain_rules(topic_low, topic, pillar, ent_types)
+        if topic_hit is not None:
+            return topic_hit
+
+    combined = f"{topic_low} {low_text}".strip()
+    comb_hit = _match_domain_rules(combined, topic, pillar, ent_types)
+    if comb_hit is not None:
+        if episode_domain and comb_hit[0] != episode_domain:
+            # Keep episode domain coherent unless explicit topic match demanded otherwise
+            return episode_domain, _slugify(topic, 2), comb_hit[2], comb_hit[3]
+        return comb_hit
+
+    dom = episode_domain or pillar.lower().strip() or "science"
     return dom, _slugify(topic, 2), "general_explanatory_stage", "scientific_diagram"
 
 
@@ -193,6 +215,11 @@ _SYNONYM_MAP: tuple[tuple[str, str], ...] = (
     (r"\blike\s+a\s+spring\b|\belastic\s+spring\b", "elastic strain"),
     (r"\bcosmic\s+dance\b|\bfalling\s+around\s+earth\b", "orbital free-fall"),
     (r"\bsolar\s+factory\b|\bgreen\s+engine\b", "chloroplast photosynthesis"),
+    # Figurative idioms that must never hijack scientific domains (e.g. "at the heart of every bridge")
+    (r"\bat\s+the\s+heart\s+of\b", "at the core of"),
+    (r"\bheart\s+of\s+(?:the|every|each|a|this)\b", "core of the"),
+    (r"\bbackbone\s+of\b", "main support of"),
+    (r"\blifeblood\s+of\b", "essential flow of"),
 )
 
 
@@ -214,6 +241,7 @@ def analyze_narration_segment(
     caption: str | None = None,
     local_assistant: Any = None,
     parent_narration: str = "",
+    episode_domain: str = "",
 ) -> NarrativeSegmentAlignment:
     """Extract a validated SemanticConcept and NarrativeSegmentAlignment from a narration segment.
 
@@ -226,9 +254,11 @@ def analyze_narration_segment(
     parent_low = _normalize_for_semantics(parent_narration) if parent_narration else ""
     cap = str(caption if caption is not None else text).strip()
 
-    # Domain-first pre-inference so ambiguous terms ('compression', 'towers', 'convert')
+    # Domain-first pre-inference so ambiguous terms ('compression', 'towers', 'convert', 'heart')
     # resolve to the episode's actual domain instead of leaking off-domain entities/actions.
-    pre_domain, _pre_sub, _pre_sp, _pre_mode = _infer_domain_and_mode(topic, pillar, f"{low} {parent_low}", [])
+    pre_domain, _pre_sub, _pre_sp, _pre_mode = _infer_domain_and_mode(
+        topic, pillar, f"{low} {parent_low}", [], episode_domain=episode_domain
+    )
 
     # Domain affinity guards for ambiguous lexical triggers
     _ENTITY_DOMAIN_GUARD: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
@@ -237,12 +267,18 @@ def analyze_narration_segment(
         "tectonic_fault": (("geophysics", "geology"), ("fault", "tectonic", "hypocenter", "epicenter", "subduction")),
         "historical_road": (("history",), ("roman", "rome", "via appia", "aqueduct", "groma", "medieval", "ancient")),
         "urban_building": (("geophysics", "science", "history"), ("building", "buildings", "skyscraper", "skyline", "city")),
+        "biological_cell": (("biology", "medicine"), ("photosynthesis", "chloroplast", "chlorophyll", "glucose", "dna", "enzyme", "neuron")),
+        "offshore_platform": (("energy",), ("offshore", "fpso", "subsea", "wellhead", "drilling rig")),
+        "drilling_equipment": (("energy", "geology"), ("drill", "drilling", "drill bit", "wellhead")),
     }
     _ACTION_DOMAIN_GUARD: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
         "historical_construction": (("history",), ("roman", "ancient", "medieval", "via appia")),
         "wave_propagation": (("geophysics", "science", "physics"), ("p-wave", "s-wave", "seismic", "rayleigh", "wavelength")),
         "evaporation_condensation": (("science", "geology"), ("evaporat", "condens", "precipitat", "rainfall", "cloud")),
         "biological_conversion": (("biology",), ("photosynthes", "chloroplast", "glucose", "enzyme", "cell")),
+        "load_distribution": (("engineering", "energy"), ("suspension", "truss", "bridge", "beam", "anchorage", "load path", "span", "cable")),
+        "rotary_drilling": (("energy", "geology"), ("drill", "drilling", "boring", "wellhead")),
+        "electronic_switching": (("technology", "electronics"), ("transistor", "mosfet", "semiconductor", "microchip", "circuit", "binary", "logic")),
     }
 
     def _entity_allowed(canon: str, hits: list[str]) -> bool:
@@ -332,7 +368,9 @@ def analyze_narration_segment(
             )
         )
 
-    domain, subdomain, spatial_ctx, expl_mode = _infer_domain_and_mode(topic, pillar, low, entities)
+    domain, subdomain, spatial_ctx, expl_mode = _infer_domain_and_mode(
+        topic, pillar, low, entities, episode_domain=episode_domain
+    )
     specific = _derive_specific_concept(domain, entities, actions, text)
 
     # Properties (motion, intensity, scale)
@@ -431,6 +469,7 @@ def analyze_episode_semantics(
     """Analyze all narration segments of an episode into a validated EpisodeSemanticPlan."""
     topic = str(episode.get("topic") or "").strip()
     pillar = str(episode.get("pillar") or "science").strip()
+    ep_domain, _ep_sub, _ep_sp, _ep_mode = _infer_domain_and_mode(topic, pillar, "", [])
 
     segments: list[NarrativeSegmentAlignment] = []
     scenes_by_num = {
@@ -455,6 +494,7 @@ def analyze_episode_semantics(
                 end_time=t0 + dur,
                 caption=narr,
                 parent_narration=parent_narr,
+                episode_domain=ep_domain,
             )
             segments.append(seg)
     else:
@@ -470,12 +510,13 @@ def analyze_episode_semantics(
                 start_time=cursor,
                 end_time=cursor + dur,
                 caption=narr,
+                episode_domain=ep_domain,
             )
             segments.append(seg)
             cursor += dur
 
     overall_conf = sum(s.confidence for s in segments) / max(1, len(segments))
-    inferred_domain = segments[0].primary_concept.hierarchy.domain if segments else (pillar.lower() or "science")
+    inferred_domain = ep_domain or (segments[0].primary_concept.hierarchy.domain if segments else (pillar.lower() or "science"))
     progression = [s.primary_concept.concept for s in segments]
     needs_review = any(s.human_review_required for s in segments) or overall_conf < 0.60
 

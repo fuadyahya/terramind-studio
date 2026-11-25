@@ -111,11 +111,14 @@ class SceneObject:
     animation: AnimationSpec = field(default_factory=AnimationSpec)
     relationships: list[ObjectRelationship] = field(default_factory=list)
     properties: dict[str, Any] = field(default_factory=dict)
+    motion_class: str = "stationary"  # stationary | moving
 
     def validate(self, valid_ids: set[str]) -> list[str]:
         errs: list[str] = []
         if not self.id.strip():
             errs.append("SceneObject.id required")
+        if self.motion_class not in ("stationary", "moving"):
+            errs.append(f"Invalid motion_class: {self.motion_class}")
         errs.extend(self.animation.validate())
         for rel in self.relationships:
             errs.extend(rel.validate(valid_ids))
@@ -131,6 +134,7 @@ class SceneObject:
             "position": list(self.position),
             "scale": self.scale,
             "material": self.material,
+            "motion_class": self.motion_class,
             "animation": self.animation.to_dict(),
             "relationships": [r.to_dict() for r in self.relationships],
             "properties": dict(self.properties),
