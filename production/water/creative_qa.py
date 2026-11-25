@@ -2119,7 +2119,11 @@ def validate_creative_quality(
         uniqueness_audit=visual_uniqueness_audit or None,
         frame_sets=frame_sets,
     )
-    creative_qa_4 = _build_creative_qa_4(ctx, dimensions, creative_qa_3, clean_fs)
+    creative_qa_4 = _build_creative_qa_4(
+        ctx, dimensions, creative_qa_3, clean_fs,
+        frame_sets=frame_sets,
+        uniqueness_audit=visual_uniqueness_audit or None,
+    )
     failures, passed_count = _apply_creative_qa_4_gate(dimensions, failures, creative_qa_4)
 
     return {
@@ -2150,13 +2154,79 @@ def validate_creative_quality(
     }
 
 
+def _measure_frame_margin_clipping(
+    frame_sets: dict[int, list[Image.Image]] | None,
+) -> dict[str, Any]:
+    """Detect high-contrast bright text/callout strokes clipped at outermost left/right frame margins.
+
+    Inspects outermost 10px left/right columns for sharp bright typography/border ink
+    (luma > 185 AND horizontal contrast > 38 vs inner neighbor) so uniform bright sky
+    or water gradients are never mistaken for clipped text.
+    """
+    if not frame_sets:
+        return {
+            "measured": False,
+            "title_clip_pixels": 0,
+            "callout_clip_pixels": 0,
+            "title_clip_detected": False,
+            "callout_clip_detected": False,
+            "frames_checked": 0,
+        }
+
+    def _count_edge_text_px(im: Image.Image, y0: int, y1: int, margin: int = 10) -> int:
+        rgb = im.convert("RGB")
+        w, h = rgb.size
+        y0_c = max(0, min(h - 1, y0))
+        y1_c = max(y0_c + 1, min(h, y1))
+        px = rgb.load()
+        hits = 0
+        # Sample every 2nd row for speed while catching any clipped glyph/pill border
+        for y in range(y0_c, y1_c, 2):
+            for x in (*range(0, min(margin, w)), *range(max(0, w - margin), w)):
+                r, g, b = px[x, y]
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                if lum < 185.0:
+                    continue
+                nx = x + 3 if x < margin else x - 3
+                if 0 <= nx < w:
+                    nr, ng, nb = px[nx, y]
+                    nlum = 0.299 * nr + 0.587 * ng + 0.114 * nb
+                    if abs(lum - nlum) >= 38.0:
+                        hits += 1
+        return hits
+
+    title_hits = 0
+    callout_hits = 0
+    frames_checked = 0
+    for sc_num, frames in sorted(frame_sets.items()):
+        for f_idx, im in enumerate(frames or []):
+            if not isinstance(im, Image.Image):
+                continue
+            frames_checked += 1
+            if sc_num == 1 and f_idx == 0:
+                title_hits = max(title_hits, _count_edge_text_px(im, 72, 220, margin=10))
+            callout_hits = max(callout_hits, _count_edge_text_px(im, 224, 1035, margin=8))
+
+    return {
+        "measured": frames_checked > 0,
+        "title_clip_pixels": int(title_hits),
+        "callout_clip_pixels": int(callout_hits),
+        "title_clip_detected": title_hits >= 14,
+        "callout_clip_detected": callout_hits >= 28,
+        "frames_checked": frames_checked,
+    }
+
+
 def _build_creative_qa_4(
     ctx: dict[str, Any],
     dimensions: dict[str, Any],
     creative_qa_3: dict[str, Any],
     clean_fs: bool,
+    *,
+    frame_sets: dict[int, list[Image.Image]] | None = None,
+    uniqueness_audit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """TerraMind Creative QA 4.0 — Semantic Visual Correctness & 12-Criterion 0–5 Review."""
+    """TerraMind Creative QA 4.0 — Semantic Visual Correctness & Calibrated 12-Criterion 0–5 Review."""
     from production.water import atlas_assets
 
     ep = ctx.get("episode") or {}
@@ -2169,7 +2239,9 @@ def _build_creative_qa_4(
 
     full_narr = " ".join(str(sc.get("narration") or sc.get("narration_segment") or "") for sc in scenes if isinstance(sc, dict))
     domain = atlas_assets.detect_atlas_domain(topic, full_narr)
-    forbidden_tokens = atlas_assets.FORBIDDEN_CROSS_DOMAIN_TOKENS.get(domain, ())
+    forbidden_tokens = tuple(atlas_assets.FORBIDDEN_CROSS_DOMAIN_TOKENS.get(domain, ())) + (
+        "bar_chart", "dashboard_widget", "generic_bar_chart",
+    )
     narr_low = f"{topic} {full_narr}".lower()
 
     # Inspect every shot & scene for cross-domain visual contamination or bare generic panels
@@ -2178,6 +2250,7 @@ def _build_creative_qa_4(
     missing_hero_hits: list[str] = []
     asset_ids_seen: list[str] = []
     rich_atlas_shots = 0
+    atlas_native_shots = 0
 
     inspect_items = shots if shots else scenes
     for idx, item in enumerate(inspect_items, start=1):
@@ -2207,15 +2280,17 @@ def _build_creative_qa_4(
             missing_hero_hits.append(f"shot#{idx}")
 
         rname = str(item.get("shot_renderer") or "")
-        if rname.startswith(("bolt_", "wc_", "offshore_", "res_", "sat_", "eq_", "atlas_universal")) or item.get("generation_method") in ("layer1_illustrated_atlas", "layer1_domain_procedural"):
+        if rname.startswith(("bolt_", "wc_", "sat_0")):
+            atlas_native_shots += 1
+            rich_atlas_shots += 1
+        elif rname.startswith(("offshore_", "res_", "sat_", "eq_", "rome_", "semi_", "atlas_universal")) or item.get("generation_method") in ("layer1_illustrated_atlas", "layer1_domain_procedural"):
             rich_atlas_shots += 1
 
     total_items = max(1, len(inspect_items))
     rich_ratio = rich_atlas_shots / float(total_items)
+    atlas_native_ratio = atlas_native_shots / float(total_items)
     c3_metrics = creative_qa_3.get("metrics") or {}
-    c3_vqa = (creative_qa_3.get("visual_quality_assessment") or {}).get("criteria") or {}
     depth_meas = (dimensions.get("depth") or {}).get("measurements") or {}
-    cam_meas = (dimensions.get("camera") or {}).get("measurements") or {}
     sync_ok = (dimensions.get("narration_synchronization") or {}).get("status") == "PASS"
     cont_ok = (dimensions.get("continuity") or {}).get("status") == "PASS"
     kt_ok = (dimensions.get("kinetic_typography") or {}).get("status") == "PASS"
@@ -2223,6 +2298,11 @@ def _build_creative_qa_4(
     depth_ok = (dimensions.get("depth") or {}).get("status") == "PASS"
     cam_ok = (dimensions.get("camera") or {}).get("status") == "PASS"
     art_ok = (dimensions.get("art_direction") or {}).get("status") == "PASS"
+
+    clip_metrics = _measure_frame_margin_clipping(frame_sets)
+    uniq_src = uniqueness_audit if isinstance(uniqueness_audit, dict) else (csb.get("visual_uniqueness_audit") or {})
+    uniq_ratio = float(uniq_src.get("within_episode_composition_uniqueness") or (1.0 - float(csb.get("repetition_ratio") or 0.0)))
+    rep_ratio = max(0.0, min(1.0, 1.0 - uniq_ratio))
 
     # Check meaningful motion across measured scenes (blocking if any scene is static)
     static_span = float(c3_metrics.get("max_static_frame_span_seconds") or 0.0)
@@ -2274,7 +2354,7 @@ def _build_creative_qa_4(
     }
     blocking_failures = [k for k, v in blocking_conditions.items() if not v["passed"]]
 
-    # 12 Interpretable Visual Criteria on 0.0–5.0 scale (Section 10.1 & 10.4)
+    # 12 Calibrated Continuous Visual Criteria on 0.0–5.0 scale (discriminates real visual differences)
     def _s5(val: float) -> float:
         return round(max(0.0, min(5.0, float(val))), 2)
 
@@ -2285,65 +2365,87 @@ def _build_creative_qa_4(
     rel_ratio = float(c3_metrics.get("narration_visual_relevance_ratio") or 0.0)
     has_atlas_plan = bool(ep.get("atlas_visual_plan") or any(isinstance(sc.get("atlas_scene_spec"), dict) for sc in scenes if isinstance(sc, dict)))
 
+    title_clip_pen = min(1.4, (clip_metrics["title_clip_pixels"] / 14.0) * 0.65) if clip_metrics["title_clip_detected"] else 0.0
+    callout_clip_pen = min(1.0, (clip_metrics["callout_clip_pixels"] / 28.0) * 0.45) if clip_metrics["callout_clip_detected"] else 0.0
+    rep_pen = max(0.0, (rep_ratio - 0.15) * 0.75)
+
+    edge_bonus = min(0.95, max(0.0, (edge_pct - 0.90) * 0.55))
+    atlas_bonus = 0.28 * atlas_native_ratio
+
     criteria_0_5: dict[str, dict[str, Any]] = {
         "topic_relevance": {
-            "score": _s5((5.0 if not unrelated_hits else max(1.0, 4.0 - len(unrelated_hits) * 0.8)) * (1.0 if art_ok else 0.6)),
+            "score": _s5((4.95 if not unrelated_hits else max(1.0, 3.8 - len(unrelated_hits) * 0.85)) * (1.0 if art_ok else 0.6)),
             "reason": "100% domain-matched subjects" if (not unrelated_hits and art_ok) else f"Off-topic hits={unrelated_hits[:3]}, art_ok={art_ok}",
         },
         "hero_object_recognizability": {
-            "score": _s5(4.8 if (not missing_hero_hits and rich_ratio >= 0.85) else (4.2 if not missing_hero_hits else 2.5)),
-            "reason": f"{rich_atlas_shots}/{total_items} shots backed by structured illustrated hero assets ({len(set(asset_ids_seen))} unique IDs)",
+            "score": _s5((3.5 + 1.15 * rich_ratio + 0.25 * atlas_native_ratio) if not missing_hero_hits else 2.4),
+            "reason": f"{rich_atlas_shots}/{total_items} rich illustrated ({atlas_native_shots} Atlas-native), {len(set(asset_ids_seen))} unique hero IDs",
         },
         "environmental_completeness": {
-            "score": _s5(4.8 if (rich_ratio >= 0.85 and layered_ratio >= 0.9) else (4.1 if layered_ratio >= 0.75 else 2.8)),
-            "reason": f"layered_scene_ratio={layered_ratio:.2f}, domain={domain}",
+            "score": _s5(2.6 + 1.3 * layered_ratio + 0.7 * rich_ratio + atlas_bonus),
+            "reason": f"layered_scene_ratio={layered_ratio:.2f}, atlas_native_ratio={atlas_native_ratio:.2f}, domain={domain}",
         },
         "material_illustration_richness": {
-            "score": _s5(4.7 if (edge_pct >= 1.15 and rich_ratio >= 0.8) else (4.2 if edge_pct >= 0.9 else 3.1)),
-            "reason": f"mean_edge_density={edge_pct:.3f}%, rich_atlas_ratio={rich_ratio:.2f}",
+            "score": _s5((3.45 + edge_bonus + 0.35 * rich_ratio + atlas_bonus) if edge_pct >= 0.9 else max(1.8, 2.8 + edge_pct)),
+            "reason": f"mean_edge_density={edge_pct:.3f}%, rich_ratio={rich_ratio:.2f}, atlas_native={atlas_native_ratio:.2f}",
         },
         "composition_spatial_depth": {
-            "score": _s5(4.8 if (depth_ok and layered_ratio >= 0.95) else (3.4 if layered_ratio >= 0.75 else 2.2)),
-            "reason": f"depth_pass={depth_ok}, edge_density={edge_pct:.3f}%, layered={layered_ratio:.2f}",
+            "score": _s5((3.65 + 0.6 * layered_ratio + min(0.65, edge_pct * 0.26) - callout_clip_pen * 0.5) if depth_ok else 2.2),
+            "reason": f"depth_pass={depth_ok}, edge_density={edge_pct:.3f}%, layered={layered_ratio:.2f}, clip_pen={callout_clip_pen:.2f}",
         },
         "animation_quality": {
-            "score": _s5(min(5.0, (craft_score / 20.0)) if static_span < 3.5 else 2.5),
-            "reason": f"motion_craft_score={craft_score:.1f}/100, max_static_span={static_span:.2f}s",
+            "score": _s5(min(5.0, (craft_score / 20.0) - rep_pen * 0.4) if static_span < 3.5 else 2.4),
+            "reason": f"motion_craft_score={craft_score:.1f}/100, max_static_span={static_span:.2f}s, rep_ratio={rep_ratio:.2f}",
         },
         "camera_choreography": {
-            "score": _s5(4.8 if (cam_ok and distinct_cams >= 5) else (4.2 if cam_ok else 2.6)),
+            "score": _s5((3.9 + min(0.95, distinct_cams * 0.14)) if cam_ok else 2.5),
             "reason": f"camera_pass={cam_ok}, distinct_camera_modes={distinct_cams}",
         },
         "scene_to_scene_continuity": {
-            "score": _s5(4.7 if (cont_ok and has_atlas_plan) else (4.1 if cont_ok else 2.5)),
-            "reason": f"continuity_pass={cont_ok}, atlas_continuity_plan={has_atlas_plan}",
+            "score": _s5((4.45 + (0.35 if has_atlas_plan else 0.0) - rep_pen * 0.5) if cont_ok else 2.5),
+            "reason": f"continuity_pass={cont_ok}, atlas_plan={has_atlas_plan}, uniq_ratio={uniq_ratio:.2f}",
         },
         "scientific_factual_correctness": {
-            "score": _s5(4.7 if (info_ok and not unrelated_hits) else 2.4),
+            "score": _s5((4.75 if (info_ok and not unrelated_hits) else max(1.5, 2.8 - len(unrelated_hits) * 0.6))),
             "reason": f"informational_motion_pass={info_ok}, cross_domain_errors={len(unrelated_hits)}",
         },
         "narration_visual_sync": {
-            "score": _s5(4.9 if (sync_ok and rel_ratio >= 0.95) else (4.2 if sync_ok else 2.5)),
+            "score": _s5((3.95 + 0.95 * rel_ratio) if sync_ok else 2.5),
             "reason": f"sync_pass={sync_ok}, relevance_ratio={rel_ratio:.3f}",
         },
         "typography_annotation_readability": {
-            "score": _s5(4.8 if (kt_ok and clean_fs) else 2.6),
-            "reason": f"kinetic_typography_pass={kt_ok}, clean_fullscreen={clean_fs}",
+            "score": _s5(((4.85 if (kt_ok and clean_fs) else 2.6) - title_clip_pen - callout_clip_pen)),
+            "reason": (
+                f"kinetic_typography_pass={kt_ok}, clean_fullscreen={clean_fs}, "
+                f"title_clip_px={clip_metrics['title_clip_pixels']}, callout_clip_px={clip_metrics['callout_clip_pixels']}"
+            ),
         },
         "reference_style_similarity": {
-            "score": _s5(4.7 if (rich_ratio >= 0.85 and depth_ok and not unrelated_hits) else (3.6 if rich_ratio >= 0.5 else 2.4)),
-            "reason": f"Follow-the-Bolt Illustrated Atlas coverage={rich_ratio:.0%}, depth_pass={depth_ok}",
+            "score": _s5(
+                (3.35 + 0.90 * rich_ratio + 0.55 * atlas_native_ratio + min(0.20, edge_pct * 0.08) - title_clip_pen * 0.35 - callout_clip_pen * 0.35)
+                if (depth_ok and not unrelated_hits)
+                else max(1.5, 2.5 + 0.8 * rich_ratio - len(unrelated_hits) * 0.5)
+            ),
+            "reason": f"atlas_native={atlas_native_ratio:.0%}, rich={rich_ratio:.0%}, depth_pass={depth_ok}, edge={edge_pct:.2f}%",
         },
     }
     overall_5 = round(sum(c["score"] for c in criteria_0_5.values()) / float(len(criteria_0_5)), 2)
     below_4 = [k for k, v in criteria_0_5.items() if v["score"] < 4.0]
     qa4_pass = (len(blocking_failures) == 0) and (overall_5 >= 4.2)
 
+    job_dir_p = ctx.get("job_dir")
+    review_refs = {}
+    if isinstance(job_dir_p, Path):
+        rp = job_dir_p / "review_pack"
+        if (rp / "contact_sheet.png").is_file():
+            review_refs["contact_sheet"] = str(rp / "contact_sheet.png")
+
     return {
-        "standard": "TerraMind Creative QA 4.0 (Visual Correctness)",
+        "standard": "TerraMind Creative QA 4.0 (Visual Correctness — Calibrated)",
         "golden_reference": atlas_assets.GOLDEN_REFERENCE_ID,
         "domain": domain,
         "status": "PASSED" if qa4_pass else "FAILED",
+        "human_review_required": True,
         "overall_score_out_of_5": overall_5,
         "minimum_required_score": 4.2,
         "criteria_below_4": below_4,
@@ -2351,6 +2453,9 @@ def _build_creative_qa_4(
         "blocking_conditions": blocking_conditions,
         "criteria": criteria_0_5,
         "rich_atlas_shot_ratio": round(rich_ratio, 4),
+        "atlas_native_shot_ratio": round(atlas_native_ratio, 4),
+        "margin_clipping": clip_metrics,
+        "review_pack_evidence": review_refs,
     }
 
 
