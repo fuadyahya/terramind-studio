@@ -354,12 +354,44 @@ _CAMERA_BY_STAGE: dict[str, str] = {
 }
 
 
-def _editorial_headline_for(concept: SemanticConcept, stage: str) -> tuple[str, str]:
-    dom = concept.hierarchy.domain.upper()
-    kicker = f"{dom} ATLAS / {stage.replace('_', ' ').upper()}"
-    words = [w for w in concept.concept.replace("_", " ").split() if len(w) >= 3][:2]
-    headline = (" ".join(words).capitalize() + ".") if words else f"{dom.capitalize()}."
-    return kicker, headline
+_STAGE_DOMAIN_HEADLINES: dict[tuple[str, str], tuple[str, str]] = {
+    ("biology", "establish"): ("Solar capture.", "SUNLIGHT & LEAF CANOPY"),
+    ("biology", "zoom_detail"): ("Chloroplasts.", "CHLOROPLAST THYLAKOID STACKS"),
+    ("biology", "cutaway"): ("Leaf cells.", "MESOPHYLL CELLULAR CUTAWAY"),
+    ("biology", "force_flow"): ("Water splitting.", "PHOTONS SPLIT WATER -> OXYGEN"),
+    ("biology", "micro_mechanism"): ("Glucose assembly.", "CARBON DIOXIDE -> GLUCOSE"),
+    ("biology", "synthesis"): ("Living energy.", "CLOSED PHOTOSYNTHETIC CYCLE"),
+    ("engineering", "establish"): ("Spanning valleys.", "SUSPENSION BRIDGE ARCHITECTURE"),
+    ("engineering", "zoom_detail"): ("Cable tension.", "PARABOLIC CABLE & HANGERS"),
+    ("engineering", "cutaway"): ("Bedrock anchors.", "SUBSURFACE ANCHORAGE CUTAWAY"),
+    ("engineering", "force_flow"): ("Load path.", "DECK WEIGHT -> CABLE TENSION"),
+    ("engineering", "micro_mechanism"): ("Truss balance.", "COMPRESSION & TENSION NODES"),
+    ("engineering", "synthesis"): ("Equilibrium.", "TENSION-COMPRESSION BALANCE"),
+    ("geophysics", "establish"): ("Beneath the city.", "TECTONIC FAULT SYSTEM"),
+    ("geophysics", "zoom_detail"): ("Elastic rupture.", "STORED ELASTIC STRAIN RELEASE"),
+    ("geophysics", "cutaway"): ("Wave mechanics.", "P-WAVE VS S-WAVE PROPAGATION"),
+    ("geophysics", "force_flow"): ("Lateral shear.", "S-WAVE VALLEY OSCILLATION"),
+    ("geophysics", "micro_mechanism"): ("Wave detection.", "BOREHOLE SEISMOGRAPH SENSING"),
+    ("geophysics", "synthesis"): ("Early warning.", "EPICENTER & ALERT SYSTEM"),
+}
+
+
+def _editorial_headline_for(concept: SemanticConcept, stage: str) -> tuple[str, str, str]:
+    """Return domain-grounded (kicker, headline, callout_label) without off-domain lexical leaks."""
+    dom = concept.hierarchy.domain.lower()
+    kicker = f"{dom.upper()} ATLAS / {stage.replace('_', ' ').upper()}"
+    if (dom, stage) in _STAGE_DOMAIN_HEADLINES:
+        hl, callout = _STAGE_DOMAIN_HEADLINES[(dom, stage)]
+        return kicker, hl, callout
+    if concept.uncertain or concept.confidence < 0.55:
+        return kicker, f"{dom.capitalize()} overview.", f"{dom.upper()} CONCEPT OVERVIEW"
+    clean_words = [
+        w for w in concept.concept.replace("_", " ").split()
+        if len(w) >= 4 and w not in {"does", "that", "this", "from", "with", "into", "each", "deep"}
+    ][:2]
+    hl = (" ".join(clean_words).capitalize() + ".") if clean_words else f"{dom.capitalize()} mechanism."
+    callout = " ".join(clean_words).upper() if clean_words else f"{dom.upper()} MECHANISM"
+    return kicker, hl, callout
 
 
 def plan_episode_scene_graphs(
@@ -377,18 +409,19 @@ def plan_episode_scene_graphs(
 
     for idx, seg in enumerate(plan.segments):
         stage_idx = min(len(_VISUAL_STAGE_ARC) - 1, int((idx / total) * len(_VISUAL_STAGE_ARC)))
-        # Ensure adjacent shots within the same macro beat also vary stage smoothly
-        if idx > 0 and len(plan.segments) >= 6:
-            stage = _VISUAL_STAGE_ARC[(stage_idx + (idx % 2)) % len(_VISUAL_STAGE_ARC)]
-        else:
-            stage = _VISUAL_STAGE_ARC[stage_idx]
+        stage = _VISUAL_STAGE_ARC[stage_idx]
         seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}_{stage}")
         sg.visual_stage = stage
         sg.persistent_world_id = world_id
         sg.camera = SceneCamera(movement=_CAMERA_BY_STAGE.get(stage, "push_in"), intensity=0.10, parallax_strength=0.35)
-        kicker, headline = _editorial_headline_for(seg.primary_concept, stage)
+        kicker, headline, callout = _editorial_headline_for(seg.primary_concept, stage)
         sg.editorial_kicker = kicker
         sg.editorial_headline = headline
+        is_scene_one = (idx == 0) or (seg.segment_id.startswith("S01_") and seg.start_time < 4.5)
+        sg.layout_ownership = "opening_title" if is_scene_one else "scene_editorial"
+        # Replace raw concept-slug callout with domain-grounded callout
+        if sg.labels:
+            sg.labels[0] = SceneLabel(text=callout, position=sg.labels[0].position, accent=sg.labels[0].accent)
         scene_graphs.append(sg)
         if seg.selected_assets:
             prev_asset = seg.selected_assets[0]

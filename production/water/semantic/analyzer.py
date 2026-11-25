@@ -187,7 +187,7 @@ _SYNONYM_MAP: tuple[tuple[str, str], ...] = (
     (r"\bsugar\b|\bcarbohydrates?\b|\bchemical\s+energy\b|\batp\b", "glucose"),
     (r"\bco2\b", "carbon dioxide"),
     (r"\bh2o\b", "water"),
-    (r"\bskyscrapers?\b|\bhigh-?rises?\b|\btowers?\b", "buildings"),
+    (r"\bskyscrapers?\b|\bhigh-?rises?\b", "buildings"),
     (r"\bsteel\s+cables?\b|\bsuspender\s+rods?\b|\bbridge\s+deck\b", "suspension cable deck"),
     (r"\bcivil\s+engineering\b|\bload\s+path\b|\banchorage\b", "tension compression anchor"),
     (r"\blike\s+a\s+spring\b|\belastic\s+spring\b", "elastic strain"),
@@ -226,6 +226,41 @@ def analyze_narration_segment(
     parent_low = _normalize_for_semantics(parent_narration) if parent_narration else ""
     cap = str(caption if caption is not None else text).strip()
 
+    # Domain-first pre-inference so ambiguous terms ('compression', 'towers', 'convert')
+    # resolve to the episode's actual domain instead of leaking off-domain entities/actions.
+    pre_domain, _pre_sub, _pre_sp, _pre_mode = _infer_domain_and_mode(topic, pillar, f"{low} {parent_low}", [])
+
+    # Domain affinity guards for ambiguous lexical triggers
+    _ENTITY_DOMAIN_GUARD: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+        # entity: (preferred_domains, explicit_override_terms_always_allowed)
+        "seismic_wave": (("geophysics", "geology"), ("p-wave", "s-wave", "p-waves", "s-waves", "seismic", "rayleigh", "earthquake")),
+        "tectonic_fault": (("geophysics", "geology"), ("fault", "tectonic", "hypocenter", "epicenter", "subduction")),
+        "historical_road": (("history",), ("roman", "rome", "via appia", "aqueduct", "groma", "medieval", "ancient")),
+        "urban_building": (("geophysics", "science", "history"), ("building", "buildings", "skyscraper", "skyline", "city")),
+    }
+    _ACTION_DOMAIN_GUARD: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+        "historical_construction": (("history",), ("roman", "ancient", "medieval", "via appia")),
+        "wave_propagation": (("geophysics", "science", "physics"), ("p-wave", "s-wave", "seismic", "rayleigh", "wavelength")),
+        "evaporation_condensation": (("science", "geology"), ("evaporat", "condens", "precipitat", "rainfall", "cloud")),
+        "biological_conversion": (("biology",), ("photosynthes", "chloroplast", "glucose", "enzyme", "cell")),
+    }
+
+    def _entity_allowed(canon: str, hits: list[str]) -> bool:
+        if canon not in _ENTITY_DOMAIN_GUARD:
+            return True
+        pref_doms, overrides = _ENTITY_DOMAIN_GUARD[canon]
+        if pre_domain in pref_doms:
+            return True
+        return any(h in overrides for h in hits)
+
+    def _action_allowed(act: str, hits: list[str]) -> bool:
+        if act not in _ACTION_DOMAIN_GUARD:
+            return True
+        pref_doms, overrides = _ACTION_DOMAIN_GUARD[act]
+        if pre_domain in pref_doms:
+            return True
+        return any(h in overrides for h in hits)
+
     entities: list[SemanticEntity] = []
     evidence: list[str] = []
     seen_ent: set[str] = set()
@@ -234,19 +269,25 @@ def analyze_narration_segment(
             tr for tr in triggers
             if (re.search(rf"\b{re.escape(tr)}\b", low) if len(tr) <= 5 and " " not in tr else (tr in low))
         ]
-        if hits and canon not in seen_ent:
+        if hits and canon not in seen_ent and _entity_allowed(canon, hits):
             seen_ent.add(canon)
             entities.append(SemanticEntity(name=hits[0], canonical_type=canon, kind=kind, role=role))
             evidence.extend(hits[:2])
 
-    actions: list[str] = []
-    motion_props: list[str] = []
+    action_hits_with_pos: list[tuple[int, str, str, list[str]]] = []
     for act, motion_type, triggers in _ACTION_LEXICON:
         hits = [tr for tr in triggers if tr in low]
-        if hits:
-            actions.append(act)
-            motion_props.append(motion_type)
-            evidence.extend(hits[:2])
+        if hits and _action_allowed(act, hits):
+            first_pos = min(low.find(h) for h in hits if low.find(h) >= 0)
+            action_hits_with_pos.append((first_pos, act, motion_type, hits))
+    # Order actions by narrative appearance so the leading clause's action is primary!
+    action_hits_with_pos.sort(key=lambda item: item[0])
+    actions: list[str] = []
+    motion_props: list[str] = []
+    for _pos, act, motion_type, hits in action_hits_with_pos:
+        actions.append(act)
+        motion_props.append(motion_type)
+        evidence.extend(hits[:2])
 
     # Parent-scene context inheritance for grammatically incomplete sub-shot clauses
     inherited_from_parent = False
@@ -257,19 +298,24 @@ def analyze_narration_segment(
                     tr for tr in triggers
                     if (re.search(rf"\b{re.escape(tr)}\b", parent_low) if len(tr) <= 5 and " " not in tr else (tr in parent_low))
                 ]
-                if p_hits and canon not in seen_ent:
+                if p_hits and canon not in seen_ent and _entity_allowed(canon, p_hits):
                     seen_ent.add(canon)
                     entities.append(SemanticEntity(name=p_hits[0], canonical_type=canon, kind=kind, role=role, properties={"inherited_from_parent": True}))
                     evidence.append(f"parent:{p_hits[0]}")
                     inherited_from_parent = True
                     if len(entities) >= 2:
                         break
-        if not actions:
+        if not actions or any(w in low for w in ("before", "after", "while", "until")):
             for act, motion_type, triggers in _ACTION_LEXICON:
                 p_hits = [tr for tr in triggers if tr in parent_low]
-                if p_hits:
-                    actions.append(act)
-                    motion_props.append(motion_type)
+                if p_hits and _action_allowed(act, p_hits) and act not in actions:
+                    # Parent clause action takes primary precedence on subordinate temporal clauses
+                    if any(w in low for w in ("before", "after", "while", "until")):
+                        actions.insert(0, act)
+                        motion_props.insert(0, motion_type)
+                    else:
+                        actions.append(act)
+                        motion_props.append(motion_type)
                     evidence.append(f"parent:{p_hits[0]}")
                     inherited_from_parent = True
                     break

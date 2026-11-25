@@ -130,15 +130,16 @@ def evaluate_segment_semantic_qa(
         else:
             evidence.append(f"asset={base_aid} score={match.score:.2f} ({', '.join(match.reasons)})")
 
-            # Action check: if concept expects lateral oscillation, reject calm/static outro assets
-            if "buildings_oscillate_laterally" in concept.actions and asset.allowed_actions and "buildings_oscillate_laterally" not in asset.allowed_actions:
+            # Reusable asset-action compatibility check (supports multi-actor scenes while rejecting wrong/contradictory actions)
+            act_ok, act_reason = reg.check_action_compatibility(asset, concept)
+            if not act_ok:
                 l2_pass = False
                 defects.append(
                     SemanticDefect(
                         "wrong_action",
                         "blocking",
                         alignment.segment_id,
-                        f"Asset '{base_aid}' does not support required action 'buildings_oscillate_laterally'",
+                        act_reason,
                     )
                 )
 

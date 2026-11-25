@@ -120,6 +120,38 @@ class SemanticAssetRegistry:
 
         return reasons
 
+    def check_action_compatibility(self, asset: SemanticAsset, concept: SemanticConcept) -> tuple[bool, str]:
+        """Reusable asset-action compatibility check supporting multi-actor scenes.
+
+        - Supports multi-actor scenes when the asset genuinely supports the primary action.
+        - Rejects contradictory actions (e.g. calm/static asset on primary violent oscillation).
+        - Rejects specialized assets whose declared actions have zero overlap with a clear
+          non-generic primary action when the concept itself is not in supported_concepts.
+        """
+        if not concept.actions or not asset.allowed_actions:
+            return True, ""
+        primary_action = concept.actions[0]
+        allowed = set(asset.allowed_actions)
+        matched = set(concept.actions) & allowed
+
+        # Primary action directly supported -> valid (including multi-actor scenes!)
+        if primary_action in allowed:
+            return True, ""
+
+        # Contradictory primary action guard (e.g. calm resilient outro on active building sway)
+        if primary_action == "buildings_oscillate_laterally" and "buildings_oscillate_laterally" not in allowed:
+            return False, f"Asset '{asset.asset_id}' does not support primary action '{primary_action}'"
+
+        # If any scene action matches or the asset is a declarative/neutral template for this domain, allow
+        if matched or asset.category in ("declarative_template", "neutral_diagram"):
+            return True, ""
+
+        # If the asset explicitly supports this exact concept, allow
+        if concept.concept in asset.supported_concepts:
+            return True, ""
+
+        return False, f"Asset '{asset.asset_id}' actions {sorted(allowed)} do not support required {concept.actions}"
+
     def score_asset(self, asset: SemanticAsset, concept: SemanticConcept) -> AssetMatchResult:
         """Evaluate multi-factor semantic compatibility between an asset and a SemanticConcept."""
         rejections = self.check_negative_compatibility(asset, concept)
@@ -262,11 +294,11 @@ def build_default_registry() -> SemanticAssetRegistry:
             category="specialized_renderer",
             display_name="P-Wave vs S-Wave Mechanics",
             description="Dual particle-motion cutaway contrasting longitudinal P-wave compression against transverse S-wave shear",
-            supported_concepts=("seismic_p_and_s_wave_propagation",),
+            supported_concepts=("seismic_p_and_s_wave_propagation", "tectonic_fault_elastic_rupture"),
             object_type="seismic_wave",
             domain_compatibility=("geophysics", "science"),
             environment_compatibility=("subsurface_crust", "wave_physics_chamber", "urban_valley"),
-            allowed_actions=("wave_propagation",),
+            allowed_actions=("wave_propagation", "fault_rupture_slip"),
             renderer_binding="eq_p_vs_s_waves",
             quality_score=0.94,
         ),

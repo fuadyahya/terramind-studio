@@ -114,6 +114,7 @@ def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
         persistent_world_id=str(data.get("persistent_world_id") or ""),
         editorial_kicker=str(data.get("editorial_kicker") or ""),
         editorial_headline=str(data.get("editorial_headline") or ""),
+        layout_ownership=str(data.get("layout_ownership") or "scene_editorial"),
     )
 
 
@@ -125,9 +126,18 @@ def render_scene_graph_dict(
     width: int = 720,
     height: int = 1280,
     shot_idx: int = 0,
+    suppress_editorial_header: bool = False,
 ) -> Image.Image:
     """Render a serialized SceneGraph dict deterministically into an RGBA image."""
-    return render_scene_graph(scene_graph_from_dict(sg_dict), pal, t, width=width, height=height, shot_idx=shot_idx)
+    return render_scene_graph(
+        scene_graph_from_dict(sg_dict),
+        pal,
+        t,
+        width=width,
+        height=height,
+        shot_idx=shot_idx,
+        suppress_editorial_header=suppress_editorial_header,
+    )
 
 
 def attach_semantic_plan_to_episode(

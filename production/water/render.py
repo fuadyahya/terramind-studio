@@ -3137,8 +3137,16 @@ def _render_cinematic_shot_frame(
     rname = str(shot.get("shot_renderer") or "")
     if rname.startswith("semantic:") and isinstance(shot.get("scene_graph"), dict):
         from production.water.semantic import pipeline_bridge as _sem_bridge
+        # Opening episode title owns the upper header safe zone during Scene 1 opening window
+        _opening_owns_header = (scene_idx == 0 and local_s < 4.5)
         sem_im = _sem_bridge.render_scene_graph_dict(
-            shot["scene_graph"], palette, st, width=W, height=H, shot_idx=max(0, shot_seed - 1),
+            shot["scene_graph"],
+            palette,
+            st,
+            width=W,
+            height=H,
+            shot_idx=max(0, shot_seed - 1),
+            suppress_editorial_header=_opening_owns_header,
         )
         fg.alpha_composite(sem_im)
     elif rname.startswith("legacy:"):
