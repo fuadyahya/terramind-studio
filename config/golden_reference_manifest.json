@@ -1,0 +1,66 @@
+{
+  "schema_version": "1.0",
+  "immutable_reference": {
+    "id": "V2.1-Follow-the-Bolt.mp4",
+    "role": "rebuilt_v21_golden_reference",
+    "path": "/home/fuadyahya/terramind_recovery/v21_original/rebuild_B/selected/V2.1-Follow-the-Bolt.mp4",
+    "sha256": "3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11",
+    "size_bytes": 5650151,
+    "duration_seconds": 19.083333,
+    "frame_count": 458,
+    "video": {
+      "width": 720,
+      "height": 1280,
+      "aspect_ratio": "9:16",
+      "frame_rate": "24/1",
+      "codec_name": "h264",
+      "profile": "High",
+      "pix_fmt": "yuv420p",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "color_range": "tv"
+    },
+    "audio": {
+      "codec_name": "aac",
+      "profile": "LC",
+      "channels": 2,
+      "sample_rate": 48000
+    }
+  },
+  "distinct_historical_references": {
+    "original_v21_reference": {
+      "path": "/home/fuadyahya/terramind_recovery/v21_original/source/reference/render/V2.1-Follow-the-Bolt.mp4",
+      "sha256": "869a317ba77f1c37c111a8cd90a930d53c181c36af39f0d9024a8e24f1ae8ee9"
+    },
+    "original_v2_prototype": {
+      "path": "/home/fuadyahya/terramind_recovery/v21_original/source/original/V2-Plate-Atlas-Prototype.mp4",
+      "sha256": "b26da5774d51e101885a59c689867ccd19ea73fa3e751ebcee67e04739b1e50a"
+    }
+  },
+  "delivery_contract_parity": {
+    "resolution": [720, 1280],
+    "fps": "24/1",
+    "video_codec": "h264",
+    "pix_fmt": "yuv420p",
+    "color_space": "bt709",
+    "color_transfer": "bt709",
+    "color_primaries": "bt709",
+    "color_range": "tv",
+    "audio_codec": "aac",
+    "audio_profile": "LC",
+    "audio_channels": 2,
+    "audio_sample_rate": 48000
+  },
+  "follow_the_bolt_motion_milestones": [
+    "bolt_01_two_bolts",
+    "bolt_02_apart_split",
+    "bolt_03_spreading_ridge",
+    "bolt_04_follow_plate_b",
+    "bolt_05_geological_cutaway",
+    "bolt_06_slab_bending",
+    "bolt_07_slab_pull",
+    "bolt_08_offshore_witness",
+    "bolt_09_final_synthesis"
+  ]
+}
