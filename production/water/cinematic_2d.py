@@ -943,6 +943,98 @@ def render_cinematic_shot(
         draw_character_rig(d, "maya_resident", mx, 718, 1.05, t, action="walking", expression="curious",
                            facing=1 if variant == 0 else -1, prop="coffee_cup")
 
+    elif kind == "eq_valley_buildings_sway":
+        # Wide urban valley skyline with multiple tall buildings visibly swaying under lateral S-wave shear!
+        horizon_y = 690
+        # Subtle ground vibration & lateral shear wave phase
+        shear_wave = math.sin(t * 14.0)
+        ground_jx = 7.0 * math.sin(t * 26.0)
+        # Distant valley ridges framing the urban basin
+        valley_far = [
+            (0, horizon_y), (95, horizon_y - 165), (215, horizon_y - 95),
+            (360, horizon_y - 140), (520, horizon_y - 88), (645, horizon_y - 175),
+            (720, horizon_y - 115), (720, horizon_y + 30), (0, horizon_y + 30),
+        ]
+        d.polygon(valley_far, fill=_mix(pal["bg_bot"], pal["surface"], 0.48, 225))
+        valley_mid = [
+            (0, horizon_y), (145, horizon_y - 85), (340, horizon_y - 52),
+            (565, horizon_y - 92), (720, horizon_y - 58), (720, horizon_y + 25), (0, horizon_y + 25),
+        ]
+        d.polygon(valley_mid, fill=_mix(pal["bg_bot"], pal["surface"], 0.65, 230))
+        # Subtle seismic shockwave arcs radiating up from valley floor behind skyline
+        for rk in range(3):
+            ru = (t * 1.45 + rk * 0.33) % 1.0
+            rx, ry = 85 + ru * 320, 35 + ru * 150
+            d.arc(
+                (360 - rx, horizon_y + 20 - ry, 360 + rx, horizon_y + 20 + ry),
+                185, 355, fill=_rgba(acc, int(195 * (1.0 - ru))), width=3,
+            )
+        # Multiple distinct tall urban buildings swaying in phase-shifted lateral oscillation
+        towers = [
+            (28, 72, 225, True),
+            (114, 82, 315, True),
+            (212, 74, 255, False),
+            (300, 92, 365, True),
+            (408, 76, 285, False),
+            (498, 86, 335, True),
+            (600, 82, 240, False),
+        ]
+        for bi, (bx, bw, bh, has_spire) in enumerate(towers):
+            phase = t * 13.5 + bi * 0.55
+            osc = math.sin(phase)
+            # Taller buildings visibly sway more at the roofline under S-wave shear
+            sway = (22.0 + (bh / 365.0) * 18.0) * osc
+            base_x = bx + ground_jx * 0.45
+            top_y = horizon_y - bh
+            b_col = _mix(pal["surface"], pal["bg_top"], 0.30 if bi % 2 == 0 else 0.14, 246)
+            roof_l = (base_x + sway, top_y)
+            roof_r = (base_x + bw + sway, top_y)
+            d.polygon(
+                [(base_x, horizon_y), (base_x + bw, horizon_y), roof_r, roof_l],
+                fill=b_col, outline=_rgba(prim, 185),
+            )
+            # Rooftop antenna / spire emphasizing lateral sway
+            if has_spire:
+                sx = base_x + bw * 0.5 + sway
+                d.line((sx, top_y, sx + sway * 0.22, top_y - 34), fill=_rgba(ink, 220), width=3)
+                _glow(d, sx + sway * 0.22, top_y - 34, 4, acc if bi == 3 else sec)
+            # Lit skyscraper window grid shearing smoothly with each floor's height
+            for wy in range(int(top_y + 20), int(horizon_y - 24), 26):
+                frac = (horizon_y - wy) / max(1.0, float(bh))
+                ws = sway * frac
+                for wx in range(int(base_x + 12), int(base_x + bw - 16), 20):
+                    if ((wx + wy + bi * 11) % 3) != 0:
+                        d.rectangle(
+                            (wx + ws, wy, wx + 11 + ws, wy + 14),
+                            fill=_rgba(sec, 210 if bi in (1, 3, 5) else 165),
+                        )
+            # Dynamic curved oscillation motion-arcs flanking the tallest swaying towers
+            if bh >= 300:
+                arc_dir = 1 if osc >= 0 else -1
+                for k_arc in range(2):
+                    pad = 14 + k_arc * 12
+                    alpha_arc = int(220 - k_arc * 65)
+                    if arc_dir > 0:
+                        ax0 = roof_r[0] + pad - 18
+                        d.arc((ax0, top_y + 8, ax0 + 26, top_y + 72), 295, 65, fill=_rgba(sec, alpha_arc), width=3)
+                    else:
+                        ax0 = roof_l[0] - pad - 8
+                        d.arc((ax0, top_y + 8, ax0 + 26, top_y + 72), 115, 245, fill=_rgba(sec, alpha_arc), width=3)
+        # Valley street & undulating seismic S-wave ground shear cutaway below skyline
+        pts_surf = []
+        pts_deep = []
+        for gx in range(0, 740, 20):
+            gy = horizon_y + 6 * math.sin(gx / 48.0 - t * 14.0)
+            pts_surf.append((gx, gy))
+            pts_deep.append((gx, gy + 240))
+        d.polygon(pts_surf + list(reversed(pts_deep)), fill=_rgba("#241d26", 248), outline=_rgba(acc, 210))
+        d.line(pts_surf, fill=_rgba(sec, 240), width=5)
+        # Opposing lateral shear arrows in the valley soil showing S-wave ground motion
+        sh_off = 22.0 * shear_wave
+        _arrow(d, 195 + sh_off, horizon_y + 68, 335 + sh_off, horizon_y + 68, _rgba(acc, 240), width=6, head=14)
+        _arrow(d, 525 - sh_off, horizon_y + 112, 385 - sh_off, horizon_y + 112, _rgba(prim, 235), width=6, head=14)
+        _tag(d, 360, horizon_y + 168, "S-WAVE LATERAL SHEAR · VALLEY SWAY", pal, alpha=235, accent=True)
+
     elif kind == "eq_coffee_ripple":
         # Close-up foreground cafe table + coffee mug with subtle concentric seismic precursor ripples!
         d.rectangle((0, 620, 720, 960), fill=_rgba("#2e2625", 245))
@@ -1740,7 +1832,6 @@ _SPACE_SATELLITE_ARC: tuple[tuple[str, str, str, str, str, str | None, str | Non
 _EARTHQUAKE_ARC: tuple[tuple[str, str, str, str, str, str | None, str | None, str | None], ...] = (
     # (shot_renderer, environment, main_subject, framing, camera_move, char_id, char_action, prop)
     ("eq_city_morning",             "modern_city_street",     "city skyline and resident",        "wide_env",      "pan_right",   "maya_resident",     "walking",          "coffee_cup"),
-    ("eq_coffee_ripple",            "cafe_table_closeup",     "seismic precursor ripples",        "close_prop",    "push_in",     "maya_resident",     "pointing_down",    None),
     ("eq_descent_underground",      "subsurface_descent",     "layered Earth crust",              "cutaway",       "tilt_down",   "maya_resident",     "looking_up",       None),
     ("eq_mantle_convection",        "deep_mantle_convection", "thermal mantle plumes",            "cutaway",       "push_in",     None,                None,               None),
     ("eq_global_plates_map",        "world_tectonic_map",     "global tectonic plate boundaries", "aerial",        "pan_left",    "geologist_guide",   "pointing",         "field_clipboard"),
@@ -1750,6 +1841,7 @@ _EARTHQUAKE_ARC: tuple[tuple[str, str, str, str, str, str | None, str | None, st
     ("eq_illustrated_particles",    "seismic_valley_surface", "P-wave vs S-wave rock particles",  "micro_macro",   "pan_right",   None,                None,               None),
     ("eq_p_vs_s_waves",             "wave_physics_chamber",   "P-wave vs S-wave motion",          "micro_macro",   "pan_right",   None,                None,               None),
     ("eq_surface_rolling_waves",    "city_wave_cutaway",      "surface rolling Rayleigh waves",   "cutaway",       "pan_left",    None,                None,               None),
+    ("eq_valley_buildings_sway",    "valley_skyline_tremor",  "swaying tall valley buildings",    "wide_env",      "pan_left",    None,                None,               None),
     ("eq_surface_reaction",         "city_tremor_street",     "buildings shaking & human safety", "medium_char",   "track_focus", "maya_resident",     "bracing_tremor",   None),
     ("eq_phone_early_warning",      "early_warning_street",   "early warning seismic alert",      "close_prop",    "push_in",     "maya_resident",     "holding_phone",    "smartphone"),
     ("eq_illustrated_station",      "seismic_valley_surface", "borehole sensor & seismograph",    "medium_char",   "zoom_detail", "geologist_guide",   "holding_tablet",   "core_tablet"),
@@ -1873,8 +1965,11 @@ def _score_arc_entry(entry: tuple, clause: str, global_idx: int, total_shots: in
     if family == "earthquakes":
         if renderer == "eq_city_morning" and global_idx == 0:
             score += 9.5
-        if renderer == "eq_resilient_city_outro" and global_idx >= total_shots - 1:
-            score += 9.5
+        if renderer == "eq_resilient_city_outro":
+            if global_idx >= total_shots - 1:
+                score += 9.5
+            elif any(k in low for k in ("sway", "violent", "shear", "compress", "rupture", "jolt")):
+                score -= 6.0
         if renderer == "eq_p_vs_s_waves" and any(k in low for k in ("p-wave", "s-wave", "compress", "shear", "wave")):
             score += 5.0
         if renderer == "eq_surface_rolling_waves" and any(k in low for k in ("surface", "roll", "rayleigh", "love", "ground", "ripple")):
@@ -1887,8 +1982,10 @@ def _score_arc_entry(entry: tuple, clause: str, global_idx: int, total_shots: in
             score += 5.5
         if renderer == "eq_fault_rupture_snap" and any(k in low for k in ("rupture", "snap", "release", "break", "sudden", "slip")):
             score += 5.0
-        if renderer == "eq_surface_reaction" and any(k in low for k in ("shak", "building", "city", "people", "feel", "tremor")):
-            score += 4.5
+        if renderer == "eq_valley_buildings_sway" and any(k in low for k in ("sway", "tall building", "oscillat", "violent", "sideways", "valley floor", "buildings begin")):
+            score += 9.5
+        if renderer == "eq_surface_reaction" and any(k in low for k in ("shak", "towering", "building", "city", "people", "feel", "tremor")):
+            score += 6.0
         if renderer == "eq_illustrated_valley_fault" and any(k in low for k in ("fault", "rupture", "city", "crust", "stress")):
             score += 6.2
         if renderer == "eq_illustrated_particles" and any(k in low for k in ("particle", "p-wave", "s-wave", "compress", "shear", "longitudinal")):
@@ -2211,13 +2308,29 @@ def build_cinematic_shotlist(
                 elif family in _full_atlas_families:
                     want_handcrafted = True
                     prog_idx = min(len(arc_pool) - 1, int((global_idx / max(1, total_target)) * len(arc_pool)))
+                    arc_pos = {e[0]: idx for idx, e in enumerate(arc_pool)}
+                    prev_base = str(prev_renderer or "").partition(":")[0]
                     candidates = unused_arc if unused_arc else [
-                        e for e in arc_pool if e[0] != str(prev_renderer or "").partition(":")[0]
+                        e for e in arc_pool if e[0] != prev_base
                     ] or list(arc_pool)
+                    # If no unused candidate matches the narration strongly, allow much stronger
+                    # non-consecutive semantic matches from the full arc pool (rendered with unique :stage suffix).
+                    if unused_arc:
+                        best_unused_sem = max(
+                            _score_arc_entry(e, clause, global_idx, total_target, family or "")
+                            for e in unused_arc
+                        )
+                        non_consec = [e for e in arc_pool if e[0] != prev_base]
+                        semantic_pool = [
+                            e for e in non_consec
+                            if _score_arc_entry(e, clause, global_idx, total_target, family or "") >= max(5.0, best_unused_sem + 4.5)
+                        ]
+                        if semantic_pool:
+                            candidates = semantic_pool
                     best_score = -1e9
                     for ei, entry in enumerate(candidates):
                         sc_val = _score_arc_entry(entry, clause, global_idx, total_target, family or "")
-                        sc_val += max(0.0, 5.2 - abs(ei - prog_idx) * 1.15)
+                        sc_val += max(0.0, 5.2 - abs(arc_pos.get(entry[0], ei) - prog_idx) * 1.15)
                         if sc_val > best_score:
                             best_score = sc_val
                             best_entry = entry
