@@ -171,6 +171,39 @@ def _derive_specific_concept(domain: str, entities: list[SemanticEntity], action
     return _slugify(clause, 4)
 
 
+# Synonym normalization for passive voice, metaphors, and unfamiliar technical phrasings
+_SYNONYM_MAP: tuple[tuple[str, str], ...] = (
+    (r"\b(?:are|were|is|get|gets|being)\s+shaken\b", "shaking"),
+    (r"\b(?:are|were|is|get|gets|being)\s+swayed\b", "swaying"),
+    (r"\b(?:are|were|is|get|gets|being)\s+split\b", "splits"),
+    (r"\b(?:are|were|is|get|gets|being)\s+converted\b", "converts"),
+    (r"\b(?:are|were|is|get|gets|being)\s+carried\b", "carry"),
+    (r"\b(?:are|were|is|get|gets|being)\s+trapped\b", "trapped"),
+    (r"\b(?:are|were|is|get|gets|being)\s+compressed\b", "compression"),
+    (r"\b(?:are|were|is|get|gets|being)\s+sheared\b", "shearing"),
+    (r"\b(?:are|were|is|get|gets|being)\s+pulled\b", "gravity"),
+    (r"\bsolar\s+energy\b|\blight\s+energy\b|\bphotons?\b", "sunlight"),
+    (r"\bthylakoids?\b|\bstroma\b|\bgrana\b|\bmesophyll\b", "chloroplast"),
+    (r"\bsugar\b|\bcarbohydrates?\b|\bchemical\s+energy\b|\batp\b", "glucose"),
+    (r"\bco2\b", "carbon dioxide"),
+    (r"\bh2o\b", "water"),
+    (r"\bskyscrapers?\b|\bhigh-?rises?\b|\btowers?\b", "buildings"),
+    (r"\bsteel\s+cables?\b|\bsuspender\s+rods?\b|\bbridge\s+deck\b", "suspension cable deck"),
+    (r"\bcivil\s+engineering\b|\bload\s+path\b|\banchorage\b", "tension compression anchor"),
+    (r"\blike\s+a\s+spring\b|\belastic\s+spring\b", "elastic strain"),
+    (r"\bcosmic\s+dance\b|\bfalling\s+around\s+earth\b", "orbital free-fall"),
+    (r"\bsolar\s+factory\b|\bgreen\s+engine\b", "chloroplast photosynthesis"),
+)
+
+
+def _normalize_for_semantics(text: str) -> str:
+    """Normalize passive voice, technical synonyms, and common explanatory metaphors."""
+    low = str(text or "").lower().strip()
+    for pat, repl in _SYNONYM_MAP:
+        low = re.sub(pat, repl, low)
+    return low
+
+
 def analyze_narration_segment(
     narration: str,
     topic: str = "",
@@ -179,10 +212,15 @@ def analyze_narration_segment(
     start_time: float = 0.0,
     end_time: float = 3.5,
     caption: str | None = None,
+    local_assistant: Any = None,
 ) -> NarrativeSegmentAlignment:
-    """Extract a validated SemanticConcept and NarrativeSegmentAlignment from a narration segment."""
+    """Extract a validated SemanticConcept and NarrativeSegmentAlignment from a narration segment.
+
+    Supports hybrid deterministic + optional validated local-model assistance.
+    A local model is never the sole authority and any suggestion must pass schema validation.
+    """
     text = str(narration or "").strip()
-    low = text.lower()
+    low = _normalize_for_semantics(text)
     cap = str(caption if caption is not None else text).strip()
 
     entities: list[SemanticEntity] = []

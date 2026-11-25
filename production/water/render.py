@@ -3135,7 +3135,13 @@ def _render_cinematic_shot_frame(
     )
 
     rname = str(shot.get("shot_renderer") or "")
-    if rname.startswith("legacy:"):
+    if rname.startswith("semantic:") and isinstance(shot.get("scene_graph"), dict):
+        from production.water.semantic import pipeline_bridge as _sem_bridge
+        sem_im = _sem_bridge.render_scene_graph_dict(
+            shot["scene_graph"], palette, st, width=W, height=H, shot_idx=max(0, shot_seed - 1),
+        )
+        fg.alpha_composite(sem_im)
+    elif rname.startswith("legacy:"):
         parts = rname.split(":")
         comp_name = str(
             shot.get("legacy_composition")
@@ -3462,6 +3468,11 @@ def build(dest, episode=None):
                 from production.water import cinematic_2d
                 cinematic_2d.build_cinematic_shotlist(episode, scene_timing=scenes)
 
+            # Universal Semantic Visual Production System: run semantic analysis, alignment,
+            # negative-compatibility guard, and SceneGraph planning BEFORE rendering.
+            from production.water.semantic import pipeline_bridge as _sem_bridge
+            _sem_bridge.attach_semantic_plan_to_episode(episode, dest_dir=dest)
+
             # Frame-level Visual Uniqueness Engine audit & automatic redesign BEFORE encoding chunks
             uniqueness_audit = None
             if isinstance(episode.get('cinematic_storyboard'), dict) and episode['cinematic_storyboard'].get('shots'):
@@ -3486,9 +3497,29 @@ def build(dest, episode=None):
                     loc_s = max(0.0, g_s - sc_start_s)
                     return _render_cinematic_shot_frame(bd, episode, rs_ref, s_idx, sh_dict, 0.5, loc_s, g_s)
 
+                # Preserve semantic-planned declarative shots so uniqueness redesign can NEVER
+                # overwrite a validated `semantic:` SceneGraph with an unrelated generic archetype!
+                _pre_semantic_shots = {
+                    str(sh.get('shot_id') or ''): (
+                        sh.get('shot_renderer'), sh.get('scene_graph'), sh.get('semantic_alignment'),
+                        sh.get('generation_method'), sh.get('environment'), sh.get('main_subject'),
+                    )
+                    for sh in (episode['cinematic_storyboard'].get('shots') or [])
+                    if isinstance(sh, dict) and str(sh.get('shot_renderer') or '').startswith('semantic:')
+                }
                 uniqueness_audit = uniq_mod.enforce_episode_uniqueness(
                     episode, render_shot_preview=_preview_shot, max_passes=3,
                 )
+                for sh in (episode['cinematic_storyboard'].get('shots') or []):
+                    sid = str(sh.get('shot_id') or '') if isinstance(sh, dict) else ''
+                    if sid in _pre_semantic_shots:
+                        r_orig, sg_orig, al_orig, gm_orig, env_orig, subj_orig = _pre_semantic_shots[sid]
+                        sh['shot_renderer'] = r_orig
+                        sh['scene_graph'] = sg_orig
+                        sh['semantic_alignment'] = al_orig
+                        sh['generation_method'] = gm_orig
+                        sh['environment'] = env_orig
+                        sh['main_subject'] = subj_orig
                 # Sync any redesigned shots back into per-scene visual_plan lists (handles deserialized episodes)
                 by_shot_id = {
                     str(sh.get('shot_id') or ''): sh
@@ -3651,22 +3682,31 @@ def build(dest, episode=None):
             )
             from production.water import gpu_backend
             enc_spec = gpu_backend.select_ffmpeg_video_encoder()
+            audio_input_wav = tmp / 'master.wav'
+            audio_af = 'alimiter=limit=0.8128:attack=5:release=50:level=false,' + STEREO_DELIVERY_PAN
+            audio_mix_report = None
+            if episode.get('enable_audio_storytelling', True):
+                try:
+                    from production.water.semantic import pipeline_bridge as _sem_audio
+                    mixed_wav, audio_mix_report = _sem_audio.apply_audio_storytelling_to_master(
+                        tmp / 'master.wav', episode, dest,
+                    )
+                    if mixed_wav != audio_input_wav and mixed_wav.is_file():
+                        audio_input_wav = mixed_wav
+                        audio_af = 'alimiter=limit=0.8128:attack=5:release=50:level=false'
+                except Exception:
+                    audio_mix_report = None
             cmd = [
                 'ffmpeg', '-nostdin', '-v', 'error', '-y',
                 '-f', 'concat', '-safe', '0', '-i', str(concat_list),
-                '-i', str(tmp / 'master.wav'),
+                '-i', str(audio_input_wav),
                 *enc_spec['encode_args'],
                 # Chunks are already BT.709/limited YUV420p; this only signals it
                 # (no second pixel conversion happens yuv420p -> yuv420p).
                 *COLOR_TAG_ARGS,
                 '-r', str(FPS),
-                # Transparent -1.8 dBFS ceiling before AAC encoding so final encoded
-                # AAC true peak stays strictly <= -1.5 dBFS even with codec overshoot.
-                # Then equal-power dual-mono (-3.01 dB per channel) so the stereo
-                # master keeps the SAME BS.1770 loudness as the mono narration
-                # (plain c0=c0|c1=c0 would read +3 LU louder) and the peak only drops.
-                '-af', 'alimiter=limit=0.8128:attack=5:release=50:level=false,' + STEREO_DELIVERY_PAN,
-                '-ar', '48000',
+                '-af', audio_af,
+                '-ar', '48000', '-ac', '2',
                 '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart',
                 str(tmp / 'film.mp4'),
             ]

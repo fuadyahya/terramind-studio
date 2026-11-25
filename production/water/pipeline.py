@@ -1971,6 +1971,50 @@ class ScreeningRoomPipeline:
                         self._add_artifact("contact_sheet", Path(review_pack["contact_sheet_path"]))
                 except Exception:
                     pass
+                # --- Universal Semantic Visual QA (5-level independent validation) ---
+                semantic_qa_report = None
+                try:
+                    from production.water.semantic import pipeline_bridge as _sem_qa_bridge
+                    semantic_qa_report = _sem_qa_bridge.run_production_semantic_qa(
+                        self.job_dir, episode=episode, verify_decoded_video=True,
+                    )
+                    sem_qa_path = self.job_dir / "semantic_qa.json"
+                    if sem_qa_path.is_file():
+                        self._add_artifact("semantic_qa_json", sem_qa_path)
+                    for art_name, fname in (
+                        ("semantic_alignment", "semantic_alignment.json"),
+                        ("scene_graphs", "scene_graphs.json"),
+                        ("asset_selection_report", "asset_selection_report.json"),
+                        ("audio_mix_report", "audio_mix_report.json"),
+                    ):
+                        ap = self.job_dir / fname
+                        if ap.is_file():
+                            self._add_artifact(art_name, ap)
+                    report["semantic_pipeline_executed"] = True
+                    report["semantic_qa_status"] = semantic_qa_report["status"]
+                    report["semantic_qa"] = {
+                        "standard": semantic_qa_report["standard"],
+                        "status": semantic_qa_report["status"],
+                        "overall_score_out_of_5": semantic_qa_report["overall_score_out_of_5"],
+                        "blocking_defect_count": semantic_qa_report["blocking_defect_count"],
+                        "human_review_required": semantic_qa_report["human_review_required"],
+                        "domain_adapter": semantic_qa_report.get("domain_adapter"),
+                    }
+                    if semantic_qa_report["blocking_defect_count"] > 0:
+                        self._stage_state(
+                            "qa_creative", "FAILED",
+                            f"Semantic QA blocked delivery ({semantic_qa_report['blocking_defect_count']} blocking defect(s))",
+                        )
+                        raise ProductionError(
+                            "qa_creative",
+                            f"SEMANTIC_QA_FAILED: {semantic_qa_report['blocking_defect_count']} blocking semantic defect(s) detected; see semantic_qa.json.",
+                            error_type="SEMANTIC_QA_FAILED",
+                            report=report["semantic_qa"],
+                        )
+                except ProductionError:
+                    raise
+                except Exception as _sem_exc:
+                    self.log.warning("Semantic QA execution warning: %s", _sem_exc)
                 self._write_provenance()
                 report["creative_qa_status"] = creative_report["status"]
                 report["creative_qa"] = {

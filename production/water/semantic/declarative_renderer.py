@@ -144,58 +144,116 @@ def _draw_primitive_object(
 
     p = obj.primitive
     if p == "buildings":
-        for bi, (ox, bw, bh) in enumerate(((-180, 68, 220), (-86, 78, 300), (14, 84, 340), (118, 74, 260))):
-            sway = dx * (bh / 260.0) * math.cos(bi * 0.5)
+        # Rich architectural valley skyline with stepped setbacks, illuminated facade grids,
+        # rooftop spires, and curved lateral oscillation motion arcs
+        towers = (
+            (-235, 68, 225, True),
+            (-150, 78, 305, True),
+            (-56, 72, 245, False),
+            (30, 88, 355, True),
+            (132, 74, 275, False),
+            (220, 70, 215, True),
+        )
+        for bi, (ox, bw, bh, spire) in enumerate(towers):
+            sway = dx * (bh / 250.0) * math.cos(bi * 0.55)
             bx = cx + ox * sc
             by = cy
+            b_fill = _hex_rgba(pal["surface"], 248) if bi % 2 == 0 else (30, 44, 62, 248)
             d.polygon(
                 [(bx, by), (bx + bw * sc, by), (bx + bw * sc + sway, by - bh * sc), (bx + sway, by - bh * sc)],
-                fill=surf, outline=prim,
+                fill=b_fill, outline=prim,
             )
-            for wy in range(int(by - bh * sc + 18), int(by - 20), 26):
+            # Crown parapet & spire
+            d.line((bx + sway, by - bh * sc, bx + bw * sc + sway, by - bh * sc), fill=ink, width=3)
+            if spire:
+                sx = bx + bw * sc * 0.5 + sway
+                d.line((sx, by - bh * sc, sx + sway * 0.2, by - bh * sc - 30 * sc), fill=ink, width=3)
+                d.ellipse((sx + sway * 0.2 - 5, by - bh * sc - 35 * sc, sx + sway * 0.2 + 5, by - bh * sc - 25 * sc), fill=acc if bi == 3 else sec)
+            for wy in range(int(by - bh * sc + 20), int(by - 20), 24):
                 frac = (by - wy) / max(1.0, bh * sc)
-                d.rectangle((bx + 14 + sway * frac, wy, bx + 26 + sway * frac, wy + 13), fill=sec)
+                for wx in range(int(bx + 10), int(bx + bw * sc - 14), 18):
+                    if ((wx + wy + bi * 5) % 3) != 0:
+                        d.rectangle((wx + sway * frac, wy, wx + 10 + sway * frac, wy + 13), fill=sec)
+            if bh >= 300 and abs(sway) > 4.0:
+                ax = (bx + bw * sc + sway + 10) if sway > 0 else (bx + sway - 28)
+                d.arc((ax, by - bh * sc + 12, ax + 22, by - bh * sc + 74), 295 if sway > 0 else 115, 65 if sway > 0 else 245, fill=sec, width=3)
     elif p == "chloroplast":
-        # Detailed illustrated plant cell / chloroplast with thylakoid stacks, photons, CO2/H2O -> O2/Glucose
-        rx, ry = 220 * sc, 130 * sc
-        d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(32, 110, 68, 240), outline=_hex_rgba("#90f0b4", 240), width=5)
-        for gi in (-110, 0, 110):
-            for st in range(4):
-                sy = cy - 42 + st * 22
-                d.rounded_rectangle((cx + gi - 36, sy, cx + gi + 36, sy + 14), radius=6, fill=(46, 152, 88, 245), outline=_hex_rgba("#b8ffd0", 210), width=2)
-        # Animated sunlight rays hitting thylakoids
+        # Rich botanical chloroplast cutaway: double envelope membrane, stroma, stacked thylakoid grana,
+        # stroma lamellae bridges, animated sunlight photon beams, H2O intake, and O2 + Glucose outputs
+        rx, ry = 240 * sc, 148 * sc
+        # Outer & inner chloroplast envelope membranes
+        d.ellipse((cx - rx - 10, cy - ry - 10, cx + rx + 10, cy + ry + 10), fill=(24, 82, 52, 235), outline=_hex_rgba("#7be8a8", 240), width=4)
+        d.ellipse((cx - rx, cy - ry, cx + rx, cy + ry), fill=(32, 112, 70, 245), outline=_hex_rgba("#b2ffd0", 210), width=2)
+        # Stroma lamellae connecting grana stacks
+        for ly in (cy - 22, cy + 16):
+            d.line((cx - 145, ly, cx + 145, ly), fill=_hex_rgba("#8ef5b8", 180), width=4)
+        # Three thylakoid grana stacks with glossy highlights
+        for gi in (-118, 0, 118):
+            for st in range(5):
+                sy = cy - 52 + st * 21
+                d.rounded_rectangle((cx + gi - 42, sy, cx + gi + 42, sy + 15), radius=7, fill=(44, 158, 92, 248), outline=_hex_rgba("#c8ffdc", 225), width=2)
+                d.line((cx + gi - 32, sy + 4, cx + gi + 28, sy + 4), fill=_hex_rgba("#e2ffec", 150), width=2)
+        # Animated golden sunlight photon beams entering from upper right sun
         for k in range(4):
-            u = (t * 1.4 + k * 0.25) % 1.0
-            px0, py0 = cx - 180 + k * 90, cy - 260
-            px1, py1 = cx - 100 + k * 65, cy - 45
+            u = (t * 1.45 + k * 0.25) % 1.0
+            px0, py0 = cx + 120 + k * 34, cy - 265
+            px1, py1 = cx - 115 + k * 78, cy - 42
+            d.line((px0, py0, px1, py1), fill=_hex_rgba(pal["secondary"], 115), width=3)
             mx = px0 + (px1 - px0) * u
             my = py0 + (py1 - py0) * u
-            d.line((px0, py0, px1, py1), fill=_hex_rgba(pal["secondary"], 95), width=3)
-            d.ellipse((mx - 8, my - 8, mx + 8, my + 8), fill=sec)
-        # Rising O2 / glucose output molecules
-        for k in range(5):
-            u = (t * 1.2 + k * 0.2) % 1.0
-            ox = cx - 120 + k * 60
-            oy = cy + 90 - u * 165
+            d.ellipse((mx - 9, my - 9, mx + 9, my + 9), fill=sec, outline=ink, width=2)
+        # Animated H2O blue droplets rising from left root/xylem + O2 & Glucose molecules emerging
+        for k in range(3):
+            u = (t * 1.15 + k * 0.33) % 1.0
+            wx = cx - 210 + u * 95
+            wy = cy + 120 - k * 38
+            d.ellipse((wx - 8, wy - 8, wx + 8, wy + 8), fill=prim, outline=ink, width=2)
+        for k in range(4):
+            u = (t * 1.25 + k * 0.25) % 1.0
+            ox = cx - 95 + k * 68
+            oy = cy + 75 - u * 185
             d.ellipse((ox - 9, oy - 9, ox + 9, oy + 9), fill=prim if k % 2 == 0 else acc, outline=ink, width=2)
     elif p == "bridge":
-        # Suspension / arch bridge with animated tension cables & load arrows
-        span_l, span_r = cx - 250 * sc, cx + 250 * sc
-        deck_y = cy + 20 + 8 * math.sin(t * 8.0) * amp
-        # Towers
-        for tx in (cx - 130 * sc, cx + 130 * sc):
-            d.rectangle((tx - 14, cy - 165 * sc, tx + 14, cy + 95 * sc), fill=surf, outline=prim, width=3)
-        # Parabolic main cable
-        pts = []
+        # Recognizable suspension bridge across a valley gorge: concrete bedrock anchorages,
+        # lattice steel towers, parabolic main cables, vertical suspender hangers, truss deck,
+        # and animated live traffic/load tension vectors
+        span_l, span_r = cx - 285 * sc, cx + 285 * sc
+        deck_y = cy + 28 + 6 * math.sin(t * 7.5) * amp
+        # Valley cliffs & bedrock anchorages at left/right abutments
+        d.polygon([(span_l - 40, deck_y + 12), (span_l + 60, deck_y + 12), (span_l + 95, deck_y + 185), (span_l - 40, deck_y + 185)], fill=(52, 42, 38, 248), outline=prim)
+        d.polygon([(span_r + 40, deck_y + 12), (span_r - 60, deck_y + 12), (span_r - 95, deck_y + 185), (span_r + 40, deck_y + 185)], fill=(52, 42, 38, 248), outline=prim)
+        # Deep valley water below gorge
+        d.rectangle((span_l + 60, deck_y + 130, span_r - 60, deck_y + 185), fill=(24, 62, 92, 235))
+        # Twin suspension towers with cross-bracing
+        for tx in (cx - 142 * sc, cx + 142 * sc):
+            d.rectangle((tx - 16, cy - 175 * sc, tx + 16, deck_y + 145), fill=surf, outline=prim, width=3)
+            for by_br in range(int(cy - 150 * sc), int(deck_y + 110), 42):
+                d.line((tx - 14, by_br, tx + 14, by_br + 30), fill=prim, width=2)
+                d.line((tx + 14, by_br, tx - 14, by_br + 30), fill=prim, width=2)
+            d.ellipse((tx - 6, cy - 183 * sc, tx + 6, cy - 171 * sc), fill=acc)
+        # Main parabolic suspension cable across center span + side backstays to anchorages
+        pts_mid = []
         for k in range(25):
             u = k / 24.0
-            px = span_l + (span_r - span_l) * u
-            py = (cy - 155 * sc) + 150 * sc * (4 * (u - 0.5) ** 2 - 1.0) * -0.85
-            pts.append((px, py))
-        d.line(pts, fill=sec, width=5)
-        for px, py in pts[2:-2:2]:
-            d.line((px, py, px, deck_y), fill=_hex_rgba(pal["ink"], 170), width=2)
-        d.rectangle((span_l, deck_y, span_r, deck_y + 18), fill=prim, outline=ink, width=2)
+            px = (cx - 142 * sc) + (284 * sc) * u
+            py = (cy - 168 * sc) + 148 * sc * (1.0 - (2 * u - 1.0) ** 2)
+            pts_mid.append((px, py))
+        d.line([(span_l + 10, deck_y + 12), (cx - 142 * sc, cy - 168 * sc)], fill=sec, width=6)
+        d.line(pts_mid, fill=sec, width=6)
+        d.line([(cx + 142 * sc, cy - 168 * sc), (span_r - 10, deck_y + 12)], fill=sec, width=6)
+        # Vertical suspender cables & deck truss
+        for px, py in pts_mid[1:-1:2]:
+            d.line((px, py, px, deck_y), fill=_hex_rgba(pal["ink"], 195), width=2)
+        d.rectangle((span_l, deck_y, span_r, deck_y + 22), fill=prim, outline=ink, width=2)
+        for tx_d in range(int(span_l + 10), int(span_r - 20), 28):
+            d.line((tx_d, deck_y, tx_d + 14, deck_y + 22), fill=surf, width=2)
+            d.line((tx_d + 14, deck_y + 22, tx_d + 28, deck_y), fill=surf, width=2)
+        # Animated tension pulses traveling along cable toward towers
+        for k in range(4):
+            u = (t * 1.1 + k * 0.25) % 1.0
+            idx_p = min(len(pts_mid) - 1, int(u * (len(pts_mid) - 1)))
+            px, py = pts_mid[idx_p]
+            d.ellipse((px - 6, py - 6, px + 6, py + 6), fill=acc, outline=ink, width=2)
     elif p == "artifact":
         # Historical architectural arch / monument / press with progressive construction reveal
         prog = max(0.15, min(1.0, t * 1.15))
