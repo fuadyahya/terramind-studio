@@ -998,7 +998,33 @@ async function fpoll(){
 }
 b.onclick=async()=>{b.disabled=true;await fetch('/produce',{method:'POST'});fpoll()};
 
-loadProviders();loadPillars();fpoll();setInterval(fpoll,2500);loadHistory();
+async function loadProviderHealthCenter(){
+  try{
+    const d=await(await fetch('api/providers/health')).json();
+    let box=document.getElementById('mp-health-card');
+    if(!box){
+      box=document.createElement('section');
+      box.id='mp-health-card';
+      box.className='card';
+      const mainEl=document.querySelector('main');
+      if(mainEl) mainEl.insertBefore(box, mainEl.firstChild);
+    }
+    const banner=d.local_fallback_active&&d.local_fallback_notification
+      ?`<div style="margin:8px 0 12px;padding:10px 14px;border-radius:8px;background:var(--gold-dim);border:1px solid var(--gold);color:var(--gold);font-size:13px"><b>LOCAL_FALLBACK_ACTIVE:</b> ${esc(d.local_fallback_notification)}</div>`:'';
+    const rows=(d.providers||[]).map(p=>`<div style="padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);font-size:12px">
+      <div><b>${esc(p.provider.toUpperCase())}</b> · <span class="chip">${esc(p.status||'OFFLINE')}</span> · <code>${esc(p.active_model||'-')}</code></div>
+      <div class="detail">HTTP: ${esc(p.last_http_status??'-')} · Breaker: ${esc(p.circuit_breaker_state)} · QuotaExhausted: ${p.quota_exhausted?'YES':'no'} · Failovers: ${p.failovers_from||0} · Tokens: ${p.total_tokens||0} · LastOK: ${esc(p.last_success_at||'-')}</div>
+    </div>`).join('');
+    const ollamaModels=((d.ollama_health||{}).installed_models||[]).join(', ')||'none detected';
+    const agentRows=Object.entries(d.active_provider_by_agent||{}).map(([ag,info])=>`<span class="chip" style="margin:2px">${esc(ag)}: ${esc(info.provider)}/${esc(info.model)}</span>`).join('');
+    box.innerHTML=`<h2>Multi-Provider Health &amp; Fallback <small>Order: ${esc((d.provider_order||[]).join(' → '))} · Failovers: ${d.total_failovers||0}</small></h2>
+      ${banner}
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:10px">${rows}</div>
+      <div class="detail" style="margin-top:10px"><b>Local Ollama:</b> ${esc(ollamaModels)} ${agentRows?` · <b>Active Agents:</b> ${agentRows}`:''}</div>`;
+  }catch(e){}
+}
+
+loadProviders();loadProviderHealthCenter();setInterval(loadProviderHealthCenter,10000);loadPillars();fpoll();setInterval(fpoll,2500);loadHistory();
 </script>
 <script src="static/studio_evolution.js" defer></script>
 </body>

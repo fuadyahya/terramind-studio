@@ -995,22 +995,33 @@ class GeminiClient(BaseLLMClient):
                     pass
 
                 status_code = exc.code
-                retryable = status_code in self.RETRYABLE_STATUS_CODES
-
-                if status_code == 429:
+                from core.provider_manager import classify_http_error
+                err_cls, err_cat = classify_http_error(status_code, error_body)
+                if status_code == 429 and err_cls == "QUOTA_EXHAUSTED":
+                    # Daily quota exhausted: NEVER waste retries; fail over immediately!
+                    category = "daily_quota_exhausted"
+                    retryable = False
+                elif status_code == 429:
                     category = "rate_limit"
+                    retryable = True
                 elif status_code in (408, 500, 502, 503, 504):
                     category = "service_unavailable"
+                    retryable = True
                 elif status_code == 401:
                     category = "authentication"
+                    retryable = False
                 elif status_code == 403:
                     category = "permission"
+                    retryable = False
                 elif status_code == 404:
                     category = "model_not_found"
+                    retryable = False
                 elif status_code == 400:
                     category = "invalid_request"
+                    retryable = False
                 else:
-                    category = "http_error"
+                    category = err_cat or "http_error"
+                    retryable = status_code in self.RETRYABLE_STATUS_CODES
 
                 last_error = GeminiError(
                     self._redact(
@@ -1486,7 +1497,7 @@ class HybridLLMClient(BaseLLMClient):
         loudly without switching to Ollama or any other provider.
     """
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: dict[str, Any], *, multi_provider_failover: bool | None = None):
         super().__init__()
         self.config = config
         selection = resolve_llm_selection(config)
@@ -1495,6 +1506,11 @@ class HybridLLMClient(BaseLLMClient):
         self.active_provider = selection["active_provider"]
         self.selected_via = selection["selected_via"]
         self.allow_fallback = selection["allow_fallback"]
+        self.multi_provider_failover = (
+            bool(multi_provider_failover)
+            if multi_provider_failover is not None
+            else bool(config.get("multi_provider_failover", False))
+        )
         max_concurrency = int(config.get("max_concurrency", 2))
         self.semaphore = threading.Semaphore(max_concurrency)
 
@@ -1621,10 +1637,26 @@ class HybridLLMClient(BaseLLMClient):
                         exc,
                         exc.category,
                     )
-                    # Multi-provider resilient failover when explicitly enabled via LLM_FAILOVER_ENABLED=true
-                    if os.environ.get("LLM_FAILOVER_ENABLED", "").strip().lower() == "true" and exc.retryable:
+                    # Multi-provider resilient failover when enabled via LLM_FAILOVER_ENABLED=true
+                    # Handles HTTP 429 daily quota exhaustion, 429 transient rate limit, 503, auth errors, and timeouts.
+                    failover_eligible = exc.retryable or exc.category in (
+                        "daily_quota_exhausted",
+                        "rate_limit",
+                        "service_unavailable",
+                        "authentication",
+                        "permission",
+                    )
+                    failover_active = (
+                        bool(getattr(self, "multi_provider_failover", False))
+                        or os.environ.get("LLM_FAILOVER_ENABLED", "").strip().lower() in ("true", "1")
+                    )
+                    if failover_active and failover_eligible:
                         from core.provider_manager import get_provider_manager
                         mgr = get_provider_manager()
+                        if primary_label in mgr.stats and exc.category == "daily_quota_exhausted":
+                            mgr.stats[primary_label].quota_exhausted_until = mgr._clock() + mgr.quota_cooldown_s
+                            mgr.stats[primary_label].last_http_status = 429
+                            mgr.stats[primary_label].last_error_class = "QUOTA_EXHAUSTED"
                         mp_res = mgr.execute_json(
                             agent_name=self.agent_role or "manager",
                             system_prompt=system_prompt,
@@ -1639,6 +1671,7 @@ class HybridLLMClient(BaseLLMClient):
                             "retry_count": mp_res.get("retry_count", 0),
                             "attempts": mp_res.get("attempts", 1),
                             "failover_events": mp_res["failover_events"],
+                            "fallback_reason": mp_res.get("fallback_reason", exc.category),
                             "latency_ms": mp_res["latency_ms"],
                         }
                         self.metrics_history.append(self.last_metrics)

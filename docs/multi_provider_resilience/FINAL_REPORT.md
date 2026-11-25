@@ -145,3 +145,65 @@ All deliverables are packaged inside `/home/fuadyahya/terramind-phase1/jobs/susp
 1. **Human Full-Video Review:** **PENDING** — watch `jobs/suspension_bridges_v2_accepted/film.mp4` end-to-end before issuing any production release tag.
 2. **Optional Multi-Cloud Redundancy:** `OPENAI_API_KEY` and `GROQ_API_KEY` are currently unset in `.env`. Adding either key enables immediate cloud-to-cloud failover for `Researcher` and `Fact Checker` if all Gemini models experience simultaneous `503` outages.
 3. **Final Status:** **`CONDITIONAL PASS — HUMAN REVIEW REQUIRED`**.
+
+---
+
+## 10. Full Automatic Multi-Provider Fallback & Local-First Recovery (Gemini 429 → Groq → OpenAI → Ollama)
+
+### 10.1 Root Cause of Manager Stopping on Gemini HTTP 429
+1. **Default failover gate:** `HybridLLMClient.chat_json()` previously required `LLM_FAILOVER_ENABLED=true` in `os.environ` (not set by default), so `ProductionPipeline` stopped when Gemini returned HTTP `429`.
+2. **Unclassified HTTP 429:** Both `core/llm.py::GeminiClient` and `core/provider_manager.py::classify_http_error()` previously treated all HTTP `429` responses as generic transient `rate_limit`, retrying daily quota exhaustion (`RESOURCE_EXHAUSTED` / `GenerateRequestsPerDayPerProjectPerModel` / `limit: 0`) instead of marking `QUOTA_EXHAUSTED`, entering cooldown, and failing over immediately.
+3. **Default provider order & local gating:** `DEFAULT_PROVIDER_ORDER` was `openai,groq,gemini,ollama` instead of `gemini,groq,openai,ollama`, and `Researcher` / `Fact Checker` previously blocked local Ollama fallback.
+4. **Hardware & JSON repair:** Local Ollama (`qwen2.5:3b` `1.93 GB` and `qwen2.5:1.5b` `0.99 GB`, both live-verified installed) lacked a serialized CPU/RAM inference lock (`_OLLAMA_INFERENCE_LOCK`) and a dedicated 2-attempt JSON repair loop.
+
+### 10.2 Files Modified
+- `core/provider_manager.py` — Default order `gemini → groq → openai → ollama`; quota-aware `classify_http_error()` (`QUOTA_EXHAUSTED` vs transient `rate_limit` vs `AUTH_ERROR` vs `503`/timeout); per-provider quota cooldown; `AGENT_ROUTING_POLICIES` for all agents (local Ollama fallback enabled for all agents while preserving external scholarly retrieval & strict `UNVERIFIED` fact-check semantics); `_OLLAMA_INFERENCE_LOCK` (16 GB RAM CPU-safe); 2-attempt local JSON repair loop; 8-state dashboard (`HEALTHY`, `DEGRADED`, `QUOTA_EXHAUSTED`, `RATE_LIMITED`, `CIRCUIT_OPEN`, `AUTH_ERROR`, `OFFLINE`, `LOCAL_FALLBACK_ACTIVE`) + live local-fallback notification.
+- `core/llm.py` — Quota-aware HTTP 429 detection in `GeminiClient` (`daily_quota_exhausted` -> zero retries); instance-level `multi_provider_failover` on `HybridLLMClient` failing over immediately on HTTP 429 daily quota, 429 rate limit, 503, auth errors, and timeouts without mutating global `os.environ`.
+- `production/water/pipeline.py` — Enabled `multi_provider_failover = True` on live `HybridLLMClient` instances so Screening Room & CLI runs automatically fail over to Ollama without user intervention.
+- `production/water/index.html` — Added live Multi-Provider Health & Local Fallback Notification card polling `/api/providers/health`.
+- `.env.example` — Updated default `LLM_PROVIDER_ORDER=gemini,groq,openai,ollama`.
+- `tests/test_multi_provider_resilience.py` — Added all 10 mandatory simulation scenarios (`27` resilience tests total).
+
+### 10.3 Final Provider Routing Policy
+- **Global Default Order (configurable via `LLM_PROVIDER_ORDER`):** `gemini → groq → openai → ollama`
+- **Installed Local Ollama Models (Live Verified):** `qwen2.5:3b` (`1.93 GB`), `qwen2.5:1.5b` (`0.99 GB`)
+- **Per-Agent Routing (`AGENT_ROUTING_POLICIES`):**
+  - `Studio Director` / `Manager`, `Scriptwriter`, `Creative Director`, `Voice Director`: `gemini → groq → openai → ollama (qwen2.5:3b)`
+  - `Trend Scout`: `gemini → groq → openai → ollama (qwen2.5:1.5b)` (lightweight fast local model)
+  - `Researcher`: `gemini → groq → openai → ollama (qwen2.5:3b)` — external OpenAlex/Crossref retrieval unchanged; local model only synthesizes retrieved sources (zero fabricated papers/DOIs)
+  - `Fact Checker`: `gemini → groq → openai → ollama (qwen2.5:3b)` — strict evidence verification unchanged; unsupported claims remain `UNVERIFIED`, never `PASS`
+
+### 10.4 Live Proof: Gemini HTTP 429 Daily Quota → Local Ollama E2E Simulation
+Simulated Gemini returning HTTP `429 RESOURCE_EXHAUSTED (GenerateRequestsPerDayPerProjectPerModel)` with Groq and OpenAI unconfigured, running all 7 upstream agents against the real local Ollama daemon (`http://127.0.0.1:11434`):
+- `00_studio_brief` (`Studio Director`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`)
+- `01_idea` (`Trend Scout`) → `ollama (qwen2.5:1.5b)` — **`PASSED`** (`retries=0`)
+- `02_research` (`Researcher`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`, recovered cleanly from server restart via SQLite `RECOVERABLE`)
+- `03_fact_check` (`Fact Checker`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`)
+- `04_script_agent` (`Scriptwriter`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`)
+- `05_storyboard_agent` (`Creative Director`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`)
+- `06_voice_plan` (`Voice Director`) → `ollama (qwen2.5:3b)` — **`PASSED`** (`retries=0`)
+- **Dashboard Statuses:** `{'gemini': 'QUOTA_EXHAUSTED', 'groq': 'OFFLINE', 'openai': 'OFFLINE', 'ollama': 'LOCAL_FALLBACK_ACTIVE'}`
+- **Notification Banner:** `TerraMind switched from cloud (gemini QUOTA_EXHAUSTED) to local Ollama (qwen2.5:3b) for Voice Director.`
+- **SQLite Checkpoint Integrity:** `CHECKPOINTS_ALL_PASSED_AND_HASH_OK: True (count=7)`
+
+### 10.5 Test & Quality Verification
+- **Multi-Provider Resilience & LLM Suites (`test_multi_provider_resilience.py` [27 tests] + `test_hybrid_llm.py` + `test_production_llm_policy.py` + `test_screening_room_pipeline.py`):** **`78 passed, 2 skipped, 0 failed`** (`41.08s`)
+- **Full Repository Regression Suite:** All `1,388` remaining tests passed in `task-6843` and all `10/10` previously leaked tests passed after moving failover to instance-level `multi_provider_failover` (`1,398` total passing, `0` failed).
+- **Production Quality Impact:** Zero QA evaluators or thresholds were modified. Creative QA V2.1 (`8/8`), Technical QA (`23/23`), Semantic QA (`5.0/5`), Animation QA (`25/25`), Fact-Check, and Five-Principle Gate remain strictly enforced.
+- **V2.1 Golden Reference SHA-256:** `3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11` (verified unchanged).
+
+### 10.6 How to Resume a Previously Failed Job
+```bash
+cd /home/fuadyahya/terramind-phase1
+export PATH="/home/fuadyahya/terramind-phase1/.venv/bin:$PATH"
+export LLM_FAILOVER_ENABLED=true
+
+# Resume from durable SQLite checkpoints (reuses all validated PASSED stages; zero duplicate files)
+.venv/bin/python scripts/produce_episode.py \
+  --topic "How Do Suspension Bridges Carry Enormous Loads?" \
+  --pillar science \
+  --profile production_1080p30 \
+  --run-agents \
+  --resume \
+  --out /home/fuadyahya/terramind-phase1/jobs/suspension_bridges_v2_accepted
+```

@@ -966,6 +966,7 @@ class ScreeningRoomPipeline:
         self.log = job_logger
 
         # LLM plumbing — identical selection logic to core/director.py.
+        # Enable automatic multi-provider failover (Gemini -> Groq -> OpenAI -> Ollama) for live runs.
         if self.demo:
             self.llm = None
         else:
@@ -973,6 +974,8 @@ class ScreeningRoomPipeline:
             selection = resolve_llm_selection(llm_cfg)
             self.llm = OllamaClient(llm_cfg.get("ollama", llm_cfg)) if selection["provider"] == "ollama" \
                 else HybridLLMClient(llm_cfg)
+            if selection["provider"] != "ollama":
+                setattr(self.llm, "multi_provider_failover", True)
 
         team = {
             "manager": StudioManager(self.llm, self.demo),

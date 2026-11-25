@@ -215,27 +215,30 @@ def test_06_gemini_fallback_after_groq_failure() -> None:
     assert res["data"]["brief"] == "from_gemini"
 
 
-# 7. Ollama fallback for compatible lightweight tasks; blocked for heavy Researcher/Fact Checker
+# 7. Ollama local-first fallback works for Manager, Researcher, and Fact Checker
 def test_07_ollama_fallback_capability_gating() -> None:
     oai = _StubAdapter("openai", outcomes=[_err("openai", 503, "down")] * 4)
-    oll = _StubAdapter("ollama", model="qwen2.5:3b", api_key="", tier="local_light", outcomes=[{"brief": "local_ok"}])
+    oll = _StubAdapter(
+        "ollama",
+        model="qwen2.5:3b",
+        api_key="",
+        tier="local_light",
+        outcomes=[{"brief": "local_ok"}, {"research_question": "bridges", "key_claims": [], "scholarly_sources": []}],
+    )
     mgr = MultiProviderManager(
         adapters={"openai": oai, "ollama": oll},
         provider_order=["openai", "ollama"],
         retry_policy=RetryPolicy(initial_delay_s=0.1, jitter=False, max_attempts=2),
         sleep_fn=lambda _: None,
     )
-    # Lightweight agent succeeds on Ollama
     res = mgr.execute_json(agent_name="manager", system_prompt="sys", user_payload={})
     assert res["provider"] == "ollama"
     assert res["data"]["brief"] == "local_ok"
 
-    # Heavy Researcher must NOT silently degrade to weak local_light model
-    mgr.breakers["openai"].record_success()
-    with pytest.raises(AllProvidersUnavailableError) as exc_info:
-        mgr.execute_json(agent_name="Researcher", system_prompt="sys", user_payload={})
-    assert exc_info.value.stage_status == "WAITING_FOR_PROVIDER"
-    assert any("capability insufficient" in e for e in exc_info.value.events)
+    # Researcher also falls back to Ollama when cloud is down (while keeping external scholarly retrieval & no fabrication)
+    res2 = mgr.execute_json(agent_name="Researcher", system_prompt="sys", user_payload={})
+    assert res2["provider"] == "ollama"
+    assert "scholarly_sources" in res2["data"]
 
 
 # 8. Invalid API key (401/403) -> PERMANENT, zero endless retries, opens circuit breaker
@@ -568,4 +571,186 @@ def test_bonus_gemini_intra_provider_model_fallback_for_cloud_required_agent() -
     assert res["provider"] == "gemini"
     assert any("switching model gemini-3.8-flash" in e for e in res["failover_events"])
     assert oll.call_count == 0
+
+
+# ---------------------------------------------------------------------------
+# Section 10 Mandatory Simulations: Quota-Aware 429 & Local-First Ollama Recovery
+# ---------------------------------------------------------------------------
+def test_sim_01_gemini_429_daily_quota_exhausted_immediate_failover_to_ollama() -> None:
+    """Headline scenario: Gemini 429 daily quota -> Groq missing -> OpenAI missing -> Ollama succeeds -> Manager continues."""
+    now = [1000.0]
+    gem = _StubAdapter(
+        "gemini",
+        model="gemini-3.8-flash",
+        outcomes=[
+            _err(
+                "gemini",
+                429,
+                '{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"Quota exceeded for quota metric GenerateRequestsPerDayPerProjectPerModel"}}',
+            )
+        ],
+    )
+    groq = _StubAdapter("groq", api_key="")
+    oai = _StubAdapter("openai", api_key="")
+    oll = _StubAdapter(
+        "ollama",
+        model="qwen2.5:3b",
+        api_key="",
+        tier="local_light",
+        outcomes=[{"production_goal": "Explain suspension bridges", "selected_pillar": "science", "audience": "general"}],
+    )
+    sleeps: list[float] = []
+    mgr = MultiProviderManager(
+        adapters={"gemini": gem, "groq": groq, "openai": oai, "ollama": oll},
+        provider_order=["gemini", "groq", "openai", "ollama"],
+        quota_cooldown_s=1800.0,
+        sleep_fn=sleeps.append,
+        clock=lambda: now[0],
+    )
+    res = mgr.execute_json(agent_name="Studio Director", system_prompt="sys", user_payload={"topic": "bridges"})
+    assert res["provider"] == "ollama"
+    assert res["model"] == "qwen2.5:3b"
+    assert gem.call_count == 1  # Zero repeated retries on daily quota exhaustion!
+    assert sleeps == []  # Immediate failover!
+    assert mgr.stats["gemini"].is_in_quota_cooldown(now[0]) is True
+
+    dash = mgr.get_health_dashboard()
+    prov_map = {p["provider"]: p for p in dash["providers"]}
+    assert prov_map["gemini"]["status"] == "QUOTA_EXHAUSTED"
+    assert prov_map["groq"]["status"] == "OFFLINE"
+    assert prov_map["openai"]["status"] == "OFFLINE"
+    assert prov_map["ollama"]["status"] == "LOCAL_FALLBACK_ACTIVE"
+    assert dash["local_fallback_active"] is True
+    assert "Ollama" in (dash["local_fallback_notification"] or "")
+
+    # Subsequent call skips Gemini immediately during cooldown without hitting Gemini again
+    oll._outcomes.append({"topic": "bridges", "working_title": "Bridges", "hook": "How?"})
+    res2 = mgr.execute_json(agent_name="Trend Scout", system_prompt="sys", user_payload={"topic": "bridges"})
+    assert res2["provider"] == "ollama"
+    assert gem.call_count == 1  # Still 1! Skipped during cooldown.
+
+
+def test_sim_02_gemini_429_transient_rate_limit_retries_then_fails_over() -> None:
+    """Transient HTTP 429 (per-minute RPM) respects Retry-After, retries boundedly, then fails over to Ollama."""
+    sleeps: list[float] = []
+    gem = _StubAdapter(
+        "gemini",
+        outcomes=[
+            _err("gemini", 429, "Rate limit exceeded (requests per minute RPM)", retry_after=5.0),
+            _err("gemini", 429, "Rate limit exceeded (requests per minute RPM)", retry_after=5.0),
+        ],
+    )
+    oll = _StubAdapter("ollama", model="qwen2.5:3b", api_key="", tier="local_light", outcomes=[{"ok": True}])
+    mgr = MultiProviderManager(
+        adapters={"gemini": gem, "ollama": oll},
+        provider_order=["gemini", "ollama"],
+        retry_policy=RetryPolicy(max_attempts=2, jitter=False),
+        sleep_fn=sleeps.append,
+    )
+    res = mgr.execute_json(agent_name="manager", system_prompt="sys", user_payload={})
+    assert res["provider"] == "ollama"
+    assert gem.call_count == 2
+    assert sleeps == [5.0]
+
+
+def test_sim_03_ollama_invalid_json_repairs_up_to_2_times() -> None:
+    """When local Ollama emits invalid JSON, manager runs up to 2 targeted JSON repair passes."""
+    oll = _StubAdapter(
+        "ollama",
+        model="qwen2.5:3b",
+        api_key="",
+        tier="local_light",
+        outcomes=["{bad json", "still not json", '{"title": "Repaired", "scenes": ["S1"]}'],
+    )
+    mgr = MultiProviderManager(
+        adapters={"ollama": oll},
+        provider_order=["ollama"],
+        max_local_json_repairs=2,
+        sleep_fn=lambda _: None,
+    )
+    res = mgr.execute_json(
+        agent_name="Scriptwriter",
+        system_prompt="Return JSON",
+        user_payload={},
+        schema_validator=lambda d: [] if ("title" in d and "scenes" in d) else ["missing title/scenes"],
+    )
+    assert res["provider"] == "ollama"
+    assert res["data"]["title"] == "Repaired"
+    assert res["retry_count"] == 2
+    assert any("JSON repair 2/2" in e for e in res["failover_events"])
+
+
+def test_sim_04_ollama_unavailable_marks_waiting_for_provider_and_recovers(tmp_path: Path) -> None:
+    """When all cloud providers and Ollama fail -> WAITING_FOR_PROVIDER; when Gemini recovers after cooldown -> resumes."""
+    now = [100.0]
+    gem = _StubAdapter(
+        "gemini",
+        outcomes=[
+            _err("gemini", 429, "Quota exceeded for quota metric GenerateRequestsPerDayPerProjectPerModel"),
+            {"production_goal": "Recovered on Gemini"},
+        ],
+    )
+    oll = _StubAdapter(
+        "ollama",
+        model="qwen2.5:3b",
+        api_key="",
+        tier="local_light",
+        outcomes=[ProviderCallError("ollama connection refused", provider="ollama", error_class="TRANSIENT", category="network_timeout")] * 4,
+    )
+    mgr = MultiProviderManager(
+        adapters={"gemini": gem, "ollama": oll},
+        provider_order=["gemini", "ollama"],
+        quota_cooldown_s=60.0,
+        retry_policy=RetryPolicy(max_attempts=2),
+        sleep_fn=lambda _: None,
+        clock=lambda: now[0],
+    )
+    store = CheckpointStore(tmp_path / "cp.db")
+    with pytest.raises(AllProvidersUnavailableError) as exc_info:
+        mgr.execute_json(agent_name="manager", system_prompt="sys", user_payload={})
+    cp = store.mark_waiting_for_provider(
+        job_id="job_recover",
+        stage_id="00_studio_brief",
+        agent_name="manager",
+        input_hash="h1",
+        error_details=str(exc_info.value),
+        failover_events=exc_info.value.events,
+    )
+    assert cp["status"] == "WAITING_FOR_PROVIDER"
+
+    # Advance clock past Gemini quota cooldown -> Gemini automatically recovers without restarting pipeline!
+    now[0] += 65.0
+    res = mgr.execute_json(agent_name="manager", system_prompt="sys", user_payload={})
+    assert res["provider"] == "gemini"
+    assert res["data"]["production_goal"] == "Recovered on Gemini"
+    assert mgr.local_fallback_active is False
+
+
+def test_sim_05_hybrid_llm_client_gemini_429_daily_quota_fails_over_automatically(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify HybridLLMClient with LLM_FAILOVER_ENABLED=true fails over immediately on Gemini 429 daily quota."""
+    from core.llm import GeminiError, HybridLLMClient
+    from core import provider_manager as pm
+
+    monkeypatch.setenv("LLM_FAILOVER_ENABLED", "true")
+    oll = _StubAdapter("ollama", model="qwen2.5:3b", api_key="", tier="local_light", outcomes=[{"production_goal": "via_ollama"}])
+    fake_mgr = MultiProviderManager(
+        adapters={"gemini": _StubAdapter("gemini", api_key=""), "ollama": oll},
+        provider_order=["gemini", "ollama"],
+        sleep_fn=lambda _: None,
+    )
+    monkeypatch.setattr(pm, "get_provider_manager", lambda: fake_mgr)
+
+    client = HybridLLMClient({"provider": "hybrid", "primary": "gemini", "allow_fallback": False})
+    monkeypatch.setattr(client.gemini, "is_configured", lambda: True)
+
+    def _boom_429(*args: Any, **kwargs: Any) -> str:
+        raise GeminiError("HTTP 429 daily quota exhausted", category="daily_quota_exhausted", retryable=False, status_code=429)
+
+    monkeypatch.setattr(client.gemini, "chat_json", _boom_429)
+    client.set_agent_context("Studio Director")
+    raw = client.chat_json("sys", {"topic": "bridges"})
+    assert json.loads(raw)["production_goal"] == "via_ollama"
+    assert client.last_metrics["status"] == "FAILOVER"
+    assert client.last_metrics["provider"] == "ollama"
+
 
