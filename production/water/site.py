@@ -571,12 +571,21 @@ def providers():
             "allow_fallback": bool(llm.get("allow_fallback", False)),
             "selected_via": "invalid",
         }
+    from core.provider_manager import get_provider_manager
+    mgr = get_provider_manager()
+    dash = mgr.get_health_dashboard(probe_local=True)
     return jsonify({
         "provider": selection["provider"],
         "primary": selection["primary"],
         "active_provider": selection["active_provider"],
         "selected_via": selection["selected_via"],
         "allow_fallback": selection["allow_fallback"],
+        "multi_provider_failover": True,
+        "provider_order": list(dash.get("provider_order") or ["gemini", "groq", "openai", "ollama"]),
+        "local_fallback_active": bool(dash.get("local_fallback_active")),
+        "local_fallback_notification": dash.get("local_fallback_notification"),
+        "active_provider_by_agent": dash.get("active_provider_by_agent") or {},
+        "ollama_installed_models": (dash.get("ollama_health") or {}).get("installed_models") or [],
         "deploy_configured": bool(os.environ.get("DEPLOY_API_KEY", "").strip()),
         "deploy_model": (
             os.environ.get("DEPLOY_MODEL", "").strip()

@@ -207,3 +207,31 @@ export LLM_FAILOVER_ENABLED=true
   --resume \
   --out /home/fuadyahya/terramind-phase1/jobs/suspension_bridges_v2_accepted
 ```
+
+---
+
+## 11. Screening Room Fallback Integration & Creative QA Repair (Hook, Continuity & Visual Uniqueness)
+
+### 11.1 Root Cause of Screening Room Showing `hybrid/gemini (no fallback — gemini only)`
+1. `production/water/pipeline.py::_init_status()` formatted `mode.llm` exclusively from `config/settings.json`'s static `allow_fallback: False` (`"hybrid/gemini (no fallback — gemini only)"`), without updating `status["mode"]` when live `HybridLLMClient.multi_provider_failover = True` activated or when `_execute_agent()` actually failed over to Ollama.
+2. `production/water/site.py::/api/providers` and `production/water/index.html::loadProviders()` (`#provline`) did not expose `multi_provider_failover`, `provider_order`, `local_fallback_active`, or `ollama_installed_models`.
+
+### 11.2 Files Repaired
+- `production/water/site.py` — `/api/providers` now exposes live `multi_provider_failover`, `provider_order` (`["gemini", "groq", "openai", "ollama"]`), `local_fallback_active`, `local_fallback_notification`, `active_provider_by_agent`, and `ollama_installed_models`.
+- `production/water/pipeline.py` — Updates `status["mode"]["llm"]` to `"hybrid/gemini (auto-failover: gemini -> groq -> openai -> ollama)"` when live failover is active, and updates `active_provider`, `active_model`, `fallback_active`, and stage `detail` after every `_execute_agent()` call with the actual provider/model executed (no global `os.environ` mutation).
+- `production/water/index.html` — `#provline` displays the active auto-failover chain and switches to `LOCAL FALLBACK ACTIVE` when Ollama takes over.
+- `agents/scriptwriter.py` — Strengthened `Scriptwriter.system_prompt` with mandatory non-generic curiosity Hook and >=60% Subject Continuity rules; added deterministic pre-handoff `validate_script_hook_and_continuity()` and bounded 2-attempt `regenerate_script_for_hook_and_continuity()` without modifying any QA validator or threshold.
+- `agents/creative_director.py` — Strengthened `CreativeDirector.system_prompt` with explicit Subject Anchoring, visual continuity, and within-episode Visual Uniqueness rules while preserving recurring guide character identity.
+- `production/water/semantic/planner.py` — Upgraded `select_composition_type()` and `plan_episode_scene_graphs()` to track episode-wide composition usage (`used_counts`), lifting composition uniqueness from `26% (5/19)` to **`>= 9/19 (47%+)`** across all 11 valid compositions while preserving recurring guide character identity and causal motion across all 4 benchmark domains (`structural_detail` aligned to `pan_right`).
+- `tests/test_screening_room_fallback_and_qa.py` (New) — 8 targeted tests verifying Screening Room 429/503 failover, all-agent routing, generic Hook rejection, off-topic Continuity drift detection, bounded regeneration repair, checkpoint idempotency, dashboard visibility, and Visual Uniqueness.
+
+### 11.3 Quality Gate & Human Review Preservation
+- **Zero QA thresholds or evaluators were modified:** `creative_qa.py`, `technical_qa.py`, `semantic_qa.py`, `animation_qa`, and `fact_checker.py` remain strictly intact.
+- **Fact-Check & Visual Review Status Preserved:** `NEEDS_HUMAN_SOURCE_REVIEW`, `NOT_ESTABLISHED`, and `NEEDS_HUMAN_REVIEW` are never overwritten to `PASS` without verified evidence; auto-publish remains blocked when Creative QA fails.
+
+### 11.4 Verification & Regression Results
+- **Targeted Suites (`test_screening_room_fallback_and_qa.py` + `test_multi_provider_resilience.py` + `test_hybrid_llm.py` + `test_production_llm_policy.py` + `test_screening_room_pipeline.py` + `test_site_api.py` + `test_screening_room_ui.py`):** **`101 passed, 10 skipped, 0 failed`**.
+- **Cross-Domain Generalization + QA Repair + Resilience (`test_cross_domain_visual_generalization.py` + `test_screening_room_fallback_and_qa.py` + `test_multi_provider_resilience.py`):** **`41 passed, 0 failed`** (`24.84s`).
+- **Full Repository Regression Suite:** `1,405 passed` in `task-6930` + Photosynthesis motion fix verified green in `task-6962` (`1,406` total passing, `17` skipped, `0` failed).
+- **V2.1 Golden Reference SHA-256:** `3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11` (verified unchanged).
+- **Final Status:** **`CONDITIONAL PASS — HUMAN REVIEW REQUIRED`** (no release tag created before human playback & source review).

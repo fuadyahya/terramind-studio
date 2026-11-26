@@ -491,10 +491,24 @@ class ScreeningRoomPipeline:
 
         report["provenance"] = self._agent_provenance(stage_key, agent_obj, history_before)
         self._persist_handoff(stage_key, report)
+        # Update live Screening Room mode telemetry with the actual provider/model executed
+        last_m = getattr(self.llm, "last_metrics", None)
+        if isinstance(last_m, dict) and last_m.get("provider"):
+            act_prov = str(last_m.get("provider"))
+            act_mod = str(last_m.get("model") or "")
+            is_fb = str(last_m.get("status") or "").upper() == "FAILOVER"
+            self.status.setdefault("mode", {})["active_provider"] = act_prov
+            self.status["mode"]["active_model"] = act_mod
+            self.status["mode"]["fallback_active"] = is_fb
+            if is_fb:
+                self.status["mode"]["llm"] = f"hybrid/gemini -> {act_prov} ({act_mod}) [auto-failover]"
+            self._write_status()
         path = self.job_dir / artifact_name
         write_json(path, output)
         self._add_artifact(artifact_name.split(".")[0], path)
         detail = report.get("status", "PASS")
+        if isinstance(last_m, dict) and last_m.get("provider"):
+            detail += f" [{last_m.get('provider')}/{last_m.get('model') or '?'}]"
         if report.get("revision_attempts"):
             detail += f" (recovered after {report['revision_attempts']} revision)"
         return output, detail
@@ -976,6 +990,12 @@ class ScreeningRoomPipeline:
                 else HybridLLMClient(llm_cfg)
             if selection["provider"] != "ollama":
                 setattr(self.llm, "multi_provider_failover", True)
+                from core.provider_manager import get_provider_manager
+                _order = list(get_provider_manager().provider_order)
+                self.status.setdefault("mode", {})["multi_provider_failover"] = True
+                self.status["mode"]["provider_order"] = _order
+                self.status["mode"]["llm"] = f"hybrid/{selection['active_provider']} (auto-failover: {' -> '.join(_order)})"
+                self._write_status()
 
         team = {
             "manager": StudioManager(self.llm, self.demo),

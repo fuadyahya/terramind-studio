@@ -33,7 +33,8 @@ OUTPUT FIELDS (per scene)
 
 CLEAN MP4 CONTRACT
 - Never place internal production labels (HOOK, INTRODUCTION, PART 1..4, SETUP, MECHANISM, EVIDENCE, IMPLICATION, RESOLUTION, SCENE 01, CHAPTER 1) on screen.
-- Give each scene a genuinely distinct composition, spatial hierarchy, and camera framing — NEVER repeat the same composition anywhere in the episode.
+- SUBJECT ANCHORING & CONTINUITY: Every scene must visually depict the episode's primary topic/phenomenon, maintain consistent main subject and recurring guide character identity across cuts, and use logical narrative-motivated transitions. Never generate eye-catching visuals that are unrelated to the narration.
+- VISUAL UNIQUENESS: Give each scene a genuinely distinct composition, spatial hierarchy, and camera framing — NEVER repeat the same composition anywhere in the episode while preserving recurring guide character identity.
 - Preserve scientific and historical accuracy from the narration; never invent unsupported claims.
 
 TOP-LEVEL FIELDS

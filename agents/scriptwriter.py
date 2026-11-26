@@ -225,7 +225,8 @@ GENERAL-AUDIENCE STORYTELLING:
 - Write for curious everyday viewers with NO specialist background; never sound like a textbook.
 - Explain one idea at a time; translate any scientific term immediately in plain everyday words.
 - Use relatable, accurate analogies and crisp speakable sentences (10-20 words, varied rhythm).
-- Open with a vivid observation, puzzle, or contrast; avoid clichés ("Have you ever wondered...", "Did you know...", "In this video..."). End with a memorable insight.
+- MANDATORY CURIOSITY HOOK (OPENING SENTENCE): Open Scene 1 with a sharp, specific curiosity question (ending with "?") or a vivid counter-intuitive puzzle that directly names the episode's core phenomenon and gives viewers a compelling reason to watch to the end. NEVER open with flat textbook definitions, filler, or clichés ("Have you ever wondered...", "Did you know...", "In this video...", "Today we explore...").
+- MANDATORY SUBJECT CONTINUITY (ALL SCENES): Anchor at least 4 of the 6 beats (>=60% of scenes) explicitly to the episode's central topic terms/phenomenon so every cut advances one coherent causal chain (Curiosity Problem -> Physical/Cognitive Mechanism -> Concrete Evidence -> Memorable Payoff). Never drift into unrelated tangents. End with a memorable insight.
 
 FACTUAL RULES:
 - Never invent interviews, experiments, facts, numbers, quotes, citations, or DOIs. Keep the topic's key words.
@@ -654,6 +655,13 @@ If payload contains validation_feedback, resolve every finding using previous_ou
         if min_words < 1 or max_words < min_words:
             raise ValueError("Scriptwriter received an invalid target word range")
 
+        # Attach deterministic pre-handoff Hook & Continuity quality report (advisory; never weakens Creative QA)
+        idea_obj = payload.get("idea") if isinstance(payload.get("idea"), dict) else {}
+        ep_topic = str(payload.get("topic") or idea_obj.get("topic") or script.get("title") or "").strip()
+        if ep_topic and narration:
+            hc_report = validate_script_hook_and_continuity(ep_topic, script)
+            script["hook_continuity_check"] = hc_report
+
         target_dur = float(payload.get("target_duration_seconds") or TARGET_DURATION_SECONDS)
         hard_limit = float(payload.get("hard_duration_limit_seconds") or HARD_DURATION_LIMIT_SECONDS)
         speech_rate = float(payload.get("speech_rate") or DEFAULT_SPEECH_RATE)
@@ -880,3 +888,147 @@ If payload contains validation_feedback, resolve every finding using previous_ou
             "research_directions_received": len(research_directions),
             "safe_wording_received": len(approved_phrases),
         }
+
+
+
+_GENERIC_OPENING_CLICHES = (
+    "have you ever wondered",
+    "did you know",
+    "in this video",
+    "today we will",
+    "today we are going to",
+    "welcome to",
+    "let's talk about",
+)
+
+_CURIOSITY_HOOK_MARKERS = (
+    "why ", "how ", "what if", "imagine", "secret", "hidden", "strange",
+    "paradox", "surprising", "actually", "turns out", "really", "mystery",
+    "speed up", "never", "impossible", "trick", "illusion",
+)
+
+_HC_STOPWORDS = frozenset({
+    "the", "and", "for", "with", "that", "this", "from", "into", "your",
+    "does", "what", "when", "where", "which", "about", "there", "their",
+    "they", "them", "then", "than", "have", "been", "were", "will", "would",
+    "could", "should", "just", "more", "most", "some", "such", "only", "very",
+    "seem", "seems", "make", "makes", "made", "get", "gets", "how", "why",
+})
+
+
+def _hc_terms(text: str) -> set[str]:
+    import re
+    words = re.findall(r"[a-z]{3,}", str(text or "").lower())
+    return {w for w in words if w not in _HC_STOPWORDS}
+
+
+def _hc_stems(terms: set[str]) -> set[str]:
+    out: set[str] = set()
+    for w in terms:
+        if len(w) > 5 and w.endswith("ing"):
+            out.add(w[:-3])
+        elif len(w) > 4 and w.endswith("es"):
+            out.add(w[:-2])
+        elif len(w) > 4 and w.endswith("ed"):
+            out.add(w[:-2])
+        elif len(w) > 4 and w.endswith("s"):
+            out.add(w[:-1])
+        else:
+            out.add(w)
+    return out
+
+
+def validate_script_hook_and_continuity(topic: str, script: dict) -> dict:
+    """Deterministic pre-handoff validator for Opening Hook & Subject Continuity.
+
+    Rejects generic cliché openings and flat declarative openers lacking curiosity,
+    and verifies >= 60% of scenes/beats stay anchored to the episode topic.
+    Does NOT weaken or replace Creative QA V2.1.
+    """
+    import re
+    narration = str(script.get("narration") or "").strip()
+    hook_field = str(script.get("hook") or "").strip()
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", narration) if s.strip()]
+    opening = sentences[0] if sentences else hook_field
+    opening_low = opening.lower()
+
+    is_cliche = any(opening_low.startswith(c) or c in opening_low[:45] for c in _GENERIC_OPENING_CLICHES)
+    has_question = "?" in opening
+    has_curiosity = any(m in opening_low for m in _CURIOSITY_HOOK_MARKERS)
+    topic_terms = _hc_terms(topic)
+    topic_stems = _hc_stems(topic_terms)
+    opening_terms = _hc_terms(opening)
+    opening_stems = _hc_stems(opening_terms)
+    opening_on_topic = bool((topic_terms & opening_terms) or (topic_stems & opening_stems)) if topic_terms else True
+
+    hook_issues: list[str] = []
+    if is_cliche:
+        hook_issues.append("Opening uses a generic cliché filler instead of a vivid curiosity hook.")
+    if not (has_question or has_curiosity):
+        hook_issues.append("Opening states neither a curiosity question nor a curiosity hook.")
+    if not opening_on_topic:
+        hook_issues.append("Opening does not directly introduce the episode's central phenomenon.")
+    hook_ok = len(hook_issues) == 0
+
+    raw_scenes = script.get("scenes") if isinstance(script.get("scenes"), list) and script.get("scenes") else None
+    if raw_scenes:
+        beats = [
+            str(s.get("narration") or s.get("text") or "") if isinstance(s, dict) else str(s)
+            for s in raw_scenes
+        ]
+    else:
+        words = narration.split()
+        n_beats = 5 if len(words) >= 25 else max(1, len(sentences))
+        chunk = max(1, (len(words) + n_beats - 1) // n_beats)
+        beats = [" ".join(words[i:i + chunk]) for i in range(0, len(words), chunk)] if words else []
+
+    anchored = 0
+    for b in beats:
+        bt = _hc_terms(b)
+        bs = _hc_stems(bt)
+        if not topic_terms or (topic_terms & bt) or (topic_stems & bs):
+            anchored += 1
+    ratio = round(anchored / max(1, len(beats)), 3)
+    continuity_ok = ratio >= 0.6
+    continuity_issues: list[str] = []
+    if not continuity_ok:
+        continuity_issues.append(
+            f"Scenes drift away from episode subject ({anchored}/{len(beats)} beats anchored, ratio {ratio:.2f} < 0.60)."
+        )
+
+    return {
+        "passed": hook_ok and continuity_ok,
+        "hook_passed": hook_ok,
+        "continuity_passed": continuity_ok,
+        "subject_scene_ratio": ratio,
+        "anchored_scenes": anchored,
+        "total_scenes": len(beats),
+        "issues": hook_issues + continuity_issues,
+    }
+
+
+def regenerate_script_for_hook_and_continuity(
+    scriptwriter: Scriptwriter,
+    payload: dict,
+    initial_script: dict,
+    *,
+    max_attempts: int = 2,
+) -> tuple[dict, dict, int]:
+    """Bounded regeneration (max 2 attempts) when Hook or Continuity fails pre-handoff checks.
+
+    Never weakens Creative QA thresholds; passes exact failure diagnostics back into
+    Scriptwriter via validation_feedback.
+    """
+    idea_obj = payload.get("idea") if isinstance(payload.get("idea"), dict) else {}
+    topic = str(payload.get("topic") or idea_obj.get("topic") or initial_script.get("title") or "").strip()
+    current = dict(initial_script)
+    report = validate_script_hook_and_continuity(topic, current)
+    attempts = 0
+    while not report["passed"] and attempts < max(0, int(max_attempts)):
+        attempts += 1
+        rev_payload = dict(payload)
+        rev_payload["previous_output"] = current
+        rev_payload["validation_feedback"] = list(report["issues"])
+        current = scriptwriter.execute(rev_payload)
+        report = validate_script_hook_and_continuity(topic, current)
+    return current, report, attempts

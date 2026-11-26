@@ -402,11 +402,13 @@ async function loadProviders(){
   try{
     const p=await(await fetch('api/providers')).json();
     const active = p.active_provider || p.primary || p.provider;
+    const order = (p.provider_order || ['gemini','groq','openai','ollama']).join(' → ');
     let llm;
-    if(active==='gemini') llm = p.gemini_configured ? `Gemini ${p.gemini_model} (active)` : `Gemini selected (GEMINI_API_KEY missing)`;
-    else if(active==='deploy') llm = p.deploy_configured ? `DeepSeek ${p.deploy_model} (deploy active)` : `DeepSeek Deploy selected (DEPLOY_API_KEY missing)`;
+    if(p.local_fallback_active) llm = `Ollama ${p.ollama_model} (LOCAL FALLBACK ACTIVE · chain: ${order})`;
+    else if(active==='gemini') llm = p.gemini_configured ? `Gemini ${p.gemini_model} (auto-failover: ${order})` : `Gemini unconfigured (auto-failover: ${order})`;
+    else if(active==='deploy') llm = p.deploy_configured ? `DeepSeek ${p.deploy_model} (auto-failover: ${order})` : `DeepSeek Deploy selected (DEPLOY_API_KEY missing)`;
     else if(active==='ollama') llm = `Ollama ${p.ollama_model} (local active)`;
-    else llm = `${active} (allow_fallback=${p.allow_fallback})`;
+    else llm = `${active} (auto-failover: ${order})`;
     document.getElementById('provline').textContent =
       `LLM: ${llm} · TTS: ${p.pocket_tts_installed?'pocket-tts ready':'pocket-tts NOT installed'} · ffmpeg: ${p.ffmpeg_installed?'ok':'MISSING'} · gate: ${p.creative_standard||'?'}`;
   }catch(e){document.getElementById('provline').textContent='provider status unavailable';}

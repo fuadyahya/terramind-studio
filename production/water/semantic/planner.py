@@ -403,7 +403,7 @@ _COMPOSITION_CAMERA_MAP: dict[str, str] = {
     "medium_subject": "dolly_in",
     "macro_detail": "macro_to_micro",
     "cross_sectional_cutaway": "focus_shift",
-    "structural_detail": "zoom_in",
+    "structural_detail": "pan_right",
     "side_view": "pan_left",
     "tracking_shot": "tracking",
     "overhead_view": "dolly_out",
@@ -417,31 +417,52 @@ def select_composition_type(
     stage: str,
     sub_index: int,
     prev_composition: str | None = None,
+    used_counts: dict[str, int] | None = None,
 ) -> str:
     """Select a meaningful shot composition based on narrative intent, scale, and stage.
 
-    Avoids unnecessary back-to-back repetition while preserving spatial continuity.
+    Maximizes within-episode composition uniqueness across all 11 valid compositions
+    while avoiding back-to-back repetition and preserving spatial/character continuity.
     """
-    palette = _STAGE_COMPOSITION_PALETTE.get(stage, ("wide_establishing", "medium_subject", "macro_detail"))
+    palette = list(_STAGE_COMPOSITION_PALETTE.get(stage, ("wide_establishing", "medium_subject", "macro_detail")))
     narr_low = concept.intended_visual_explanation.lower()
     scale = str(concept.properties.get("scale") or "meso")
 
-    # Narrative-intent override when scale or cutaway is explicitly indicated
+    # Build ordered preference list matched to narrative intent & scale
     if scale == "micro" and stage in ("zoom_detail", "cutaway", "micro_mechanism"):
-        preferred = ("macro_detail", "cross_sectional_cutaway", "conceptual_diagram", "structural_detail")
-        cand = preferred[sub_index % len(preferred)]
+        preferred = ["macro_detail", "cross_sectional_cutaway", "conceptual_diagram", "structural_detail"]
     elif "vertical_transport" in concept.processes and stage in ("establish", "zoom_detail"):
-        preferred = ("wide_establishing", "environmental_perspective", "side_view", "tracking_shot")
-        cand = preferred[sub_index % len(preferred)]
+        preferred = ["wide_establishing", "environmental_perspective", "side_view", "tracking_shot"]
     elif "cutaway" in narr_low or "subsurface" in narr_low or "beneath" in narr_low:
-        preferred = ("cross_sectional_cutaway", "structural_detail", "side_view", "macro_detail")
-        cand = preferred[sub_index % len(preferred)]
+        preferred = ["cross_sectional_cutaway", "structural_detail", "side_view", "macro_detail"]
     else:
-        cand = palette[sub_index % len(palette)]
+        preferred = list(palette)
 
-    # Avoid unnecessary back-to-back repetition (except intentional closing synthesis hold)
+    # Append remaining valid compositions as secondary narrative-safe options to lift uniqueness
+    all_candidates: list[str] = []
+    for c in preferred + palette + list(_COMPOSITION_CAMERA_MAP.keys()):
+        if c not in all_candidates:
+            all_candidates.append(c)
+
+    if used_counts is not None:
+        # Pick the least-used composition that does not repeat prev_composition (unless synthesis hold).
+        # Prioritize stage-appropriate preferred compositions first (preserving domain causal motion)
+        # before expanding into secondary valid compositions to maximize episode uniqueness.
+        eligible = [c for c in all_candidates if not (prev_composition and c == prev_composition and stage != "synthesis")]
+        if not eligible:
+            eligible = all_candidates
+        primary_unused = [c for c in preferred if c in eligible and used_counts.get(c, 0) == 0]
+        if primary_unused:
+            return primary_unused[0]
+        any_unused = [c for c in eligible if used_counts.get(c, 0) == 0]
+        if any_unused:
+            return any_unused[0]
+        primary_set = set(preferred)
+        return min(eligible, key=lambda c: (used_counts.get(c, 0), 0 if c in primary_set else 1, all_candidates.index(c)))
+
+    cand = preferred[sub_index % len(preferred)]
     if prev_composition and cand == prev_composition and stage != "synthesis":
-        for alt in palette:
+        for alt in all_candidates:
             if alt != prev_composition:
                 cand = alt
                 break
@@ -509,6 +530,7 @@ def plan_episode_scene_graphs(
     world_id = f"world_{plan.inferred_domain}"
 
     prev_comp: str | None = None
+    comp_counts: dict[str, int] = {}
     stage_counts: dict[str, int] = {}
     for idx, seg in enumerate(plan.segments):
         stage_idx = min(len(_VISUAL_STAGE_ARC) - 1, int((idx / total) * len(_VISUAL_STAGE_ARC)))
@@ -518,8 +540,15 @@ def plan_episode_scene_graphs(
 
         seg, sg = plan_segment_scene(seg, reg, prev_asset_id=prev_asset, stage_suffix=f"seg{idx + 1}_{stage}")
         sg.visual_stage = stage
-        comp = select_composition_type(seg.primary_concept, stage, sub_idx, prev_composition=prev_comp)
+        comp = select_composition_type(
+            seg.primary_concept,
+            stage,
+            sub_idx,
+            prev_composition=prev_comp,
+            used_counts=comp_counts,
+        )
         sg.composition_type = comp
+        comp_counts[comp] = comp_counts.get(comp, 0) + 1
         prev_comp = comp
         sg.persistent_world_id = world_id
         cam_move = select_camera_movement(comp, stage, seg.primary_concept)
