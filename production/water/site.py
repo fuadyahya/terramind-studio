@@ -1960,6 +1960,8 @@ def library_episodes():
 
 
 # --- Topic Radar Endpoints ---
+_RADAR_REFRESH_LOCK = threading.Lock()
+
 
 @app.get('/api/radar/suggestions')
 def radar_list_suggestions():
@@ -1975,11 +1977,13 @@ def radar_list_suggestions():
     radar.ensure_initial_suggestions(probe_live_sources=False)
     items = radar.list_active_suggestions(category=cat, status=st)
     from production.water.topic_radar import CATEGORIES, CATEGORY_LABELS
-    counts = {c: sum(1 for x in radar.list_active_suggestions(category=c) if x["status"] in ("SUGGESTED", "SAVED")) for c in CATEGORIES}
+    counts = {c: sum(1 for x in radar.list_active_suggestions(category=c) if x["status"] in ("SUGGESTED", "SAVED", "SELECTED")) for c in CATEGORIES}
+    refreshes = db.list_topic_refresh_requests(limit=5)
     return jsonify({
         "categories": [{"key": c, "label": CATEGORY_LABELS[c], "active_count": counts[c]} for c in CATEGORIES],
         "total": len(items),
         "suggestions": items,
+        "latest_refresh": refreshes[0] if refreshes else None,
         "trend_signal_status": "UNAVAILABLE",
         "auto_publish_allowed": False,
     })
@@ -1990,13 +1994,35 @@ def radar_refresh():
     db, radar, _pub, _am = _get_evolution_managers()
     if radar is None:
         return jsonify(error="Database unavailable for Topic Radar."), 503
-    payload = request.get_json(silent=True) or {}
-    cat = str(payload.get("category") or "").strip().lower()
-    probe_live = bool(payload.get("probe_live_sources", False))
-    from production.water.topic_radar import CATEGORIES
-    cats = [cat] if cat in CATEGORIES else list(CATEGORIES)
-    res = radar.generate_batch(categories=cats, per_category=5, replace_unsaved=True, probe_live_sources=probe_live)
-    return jsonify(res), 200
+    if not _RADAR_REFRESH_LOCK.acquire(blocking=False):
+        return jsonify(error="A Topic Radar discovery refresh is already in progress."), 409
+    try:
+        payload = request.get_json(silent=True) or {}
+        cat = str(payload.get("category") or "").strip().lower()
+        req_id = str(payload.get("refresh_request_id") or "").strip() or None
+        live_disc = bool(payload.get("live_discovery", payload.get("probe_live_sources", True)))
+        allow_fallback = bool(payload.get("allow_curated_fallback", True))
+        from production.water.topic_radar import CATEGORIES
+        cats = [cat] if cat in CATEGORIES else list(CATEGORIES)
+        res = radar.refresh_topics(
+            categories=cats,
+            per_category=5,
+            refresh_request_id=req_id,
+            live_discovery=live_disc,
+            allow_curated_fallback=allow_fallback,
+            replace_unsaved=True,
+        )
+        return jsonify(res), 200
+    finally:
+        _RADAR_REFRESH_LOCK.release()
+
+
+@app.get('/api/radar/refreshes')
+def radar_refresh_history():
+    db, _radar, _pub, _am = _get_evolution_managers()
+    if db is None:
+        return jsonify(error="Database unavailable for Topic Radar."), 503
+    return jsonify({"refreshes": db.list_topic_refresh_requests(limit=30)})
 
 
 @app.post('/api/radar/suggestions/<suggestion_id>/status')

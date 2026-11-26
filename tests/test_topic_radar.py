@@ -22,9 +22,9 @@ class TestTopicRadar(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def test_initial_generation_produces_25_scored_suggestions_across_5_pillars(self):
+    def test_initial_generation_produces_30_scored_suggestions_across_6_pillars(self):
         items = self.radar.ensure_initial_suggestions(probe_live_sources=False)
-        self.assertEqual(len(items), 25)
+        self.assertEqual(len(items), 30)
 
         by_cat: dict[str, list[dict]] = {c: [] for c in tr.CATEGORIES}
         for item in items:
@@ -55,7 +55,7 @@ class TestTopicRadar(unittest.TestCase):
     def test_refresh_generates_genuinely_new_non_duplicate_batch_and_preserves_history(self):
         batch1 = self.radar.ensure_initial_suggestions()
         titles1 = {x["normalized_title"] for x in batch1}
-        self.assertEqual(len(titles1), 25)
+        self.assertEqual(len(titles1), 30)
 
         # Save one item and reject another before refreshing
         saved_item = batch1[0]
@@ -64,7 +64,7 @@ class TestTopicRadar(unittest.TestCase):
         self.radar.set_status(rejected_item["suggestion_id"], "REJECTED")
 
         res2 = self.radar.generate_batch(replace_unsaved=True)
-        self.assertEqual(res2["generated_count"], 25)
+        self.assertEqual(res2["generated_count"], 30)
         titles2 = {x["normalized_title"] for x in res2["suggestions"]}
 
         # Zero overlap with batch 1, saved item, or rejected item!
@@ -76,12 +76,12 @@ class TestTopicRadar(unittest.TestCase):
         self.assertEqual(self.db.get_topic_suggestion(saved_item["suggestion_id"])["status"], "SAVED")
         self.assertEqual(self.db.get_topic_suggestion(rejected_item["suggestion_id"])["status"], "REJECTED")
         hist = self.db.list_topic_history(limit=200)
-        self.assertGreaterEqual(len(hist), 52)
+        self.assertGreaterEqual(len(hist), 62)
 
-        # A third refresh should ALSO produce 25 fresh topics (since pool has 15/category = 75 topics!)
+        # A third refresh should ALSO produce fresh topics (pool has >=15/category across 6 categories!)
         res3 = self.radar.generate_batch(replace_unsaved=True)
         titles3 = {x["normalized_title"] for x in res3["suggestions"]}
-        self.assertEqual(len(titles3), 25)
+        self.assertEqual(len(titles3), 30)
         self.assertEqual(titles2 & titles3, set())
 
     def test_existing_episodes_on_disk_and_db_exclude_near_duplicates(self):

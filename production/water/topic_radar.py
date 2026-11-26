@@ -28,31 +28,37 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.topic_discovery import (
+    LEGACY_CATEGORY_MAP,
+    RADAR_CATEGORIES,
+    RADAR_CATEGORY_LABELS,
+    compute_semantic_topic_similarity,
+    discover_live_candidates_for_category,
+    utc_now_iso as _discovery_utc_now,
+)
 from database import DatabaseManager
 
-CATEGORIES: tuple[str, ...] = (
-    "science",
-    "history",
-    "technology",
-    "psychology",
-    "phenomena",
-)
+CATEGORIES: tuple[str, ...] = RADAR_CATEGORIES
 
-CATEGORY_LABELS: dict[str, str] = {
-    "science": "Science",
-    "history": "History",
-    "technology": "Technology",
-    "psychology": "Psychology",
-    "phenomena": "Phenomena",
-}
+CATEGORY_LABELS: dict[str, str] = dict(RADAR_CATEGORY_LABELS)
 
 VALID_STATUSES: frozenset[str] = frozenset({
+    "DISCOVERED",
     "SUGGESTED",
+    "REVIEWED",
+    "SELECTED",
     "SAVED",
+    "RESEARCHING",
+    "SCRIPTING",
+    "IN_PRODUCTION",
     "PRODUCING",
+    "COMPLETED",
     "PRODUCED",
-    "REJECTED",
     "ARCHIVED",
+    "REJECTED",
+    "DUPLICATE",
+    "BLOCKED",
+    "EXPIRED",
 })
 
 # Base transparent weights across the 7 scoring dimensions (sum = 1.00 when all 7 are live;
@@ -106,20 +112,8 @@ def topic_tokens(text: str) -> set[str]:
 
 
 def compute_topic_similarity(title_a: str, title_b: str) -> float:
-    """Token Jaccard + containment similarity in [0.0, 1.0]."""
-    na, nb = normalize_topic(title_a), normalize_topic(title_b)
-    if not na or not nb:
-        return 0.0
-    if na == nb:
-        return 1.0
-    ta, tb = topic_tokens(na), topic_tokens(nb)
-    if not ta or not tb:
-        return 0.0
-    inter = len(ta & tb)
-    union = len(ta | tb)
-    jaccard = inter / max(1, union)
-    containment = inter / max(1, min(len(ta), len(tb)))
-    return round(max(jaccard, 0.85 * containment), 4)
+    """Paraphrase-aware semantic similarity in [0.0, 1.0]."""
+    return compute_semantic_topic_similarity(title_a, title_b)
 
 
 # ---------------------------------------------------------------------------
@@ -919,7 +913,45 @@ TOPIC_CANDIDATE_POOL: dict[str, list[dict[str, Any]]] = {
             "emerging",
         ),
     ],
+    "space": [
+        _entry("Why Is Outer Space Completely Silent Even Near Exploding Stars?", "A supernova unleashes unimaginable energy, yet an astronaut floating nearby would hear nothing at all.", "Contrast Earth acoustic pressure waves through air against interplanetary vacuum and sparse plasma.", "Classic acoustic contrast ideal for 3D spacecraft orbit vs 2D particle-density comparison.", "Earth drumbeat -> vacuum drop-off -> solar wind plasma density -> 3D silent supernova shockwave.", 95, 96, 95, 96, 90, ["NASA Astrophysics", "ESA Space Science", "Acoustical Society of America"]),
+        _entry("How Do Pulsar Neutron Stars Spin Faster Than Kitchen Blenders With Atomic-Clock Precision?", "Some collapsed stars pack more mass than our Sun into a 20-kilometer ball—and sweep lighthouse beams hundreds of times per second.", "Reveal angular momentum conservation during supernova core collapse and cosmic pulsar navigation.", "High-contrast 3D spinning magnetosphere beacon with crisp telemetry timeline.", "Massive star collapse -> figure-skater spin speed-up -> 3D tilted magnetic beam -> millisecond pulsar timing.", 96, 96, 94, 94, 93, ["NRAO Pulsar Science", "NASA Fermi", "Nature Astronomy"]),
+        _entry("Why Does Mars Have Sols and Giant Canyon Scars Longer Than the United States?", "Valles Marineris stretches 4,000 kilometers across Mars—four times deeper and ten times longer than the Grand Canyon.", "Unpack crustal stretching over the Tharsis volcanic bulge and ancient catastrophic outflow channels.", "Ideal for Low-Poly 3D topographic canyon flyover + 2D continental scale overlay.", "US overlay on Mars -> Tharsis crust dome crack -> catastrophic outflow flood -> 3D layered canyon walls.", 95, 95, 94, 95, 91, ["NASA Mars Reconnaissance Orbiter", "USGS Astrogeology", "Icarus Journal"]),
+        _entry("Could Europa's Hidden Ocean Hold More Liquid Water Than All Earth's Oceans Combined?", "Beneath a fractured frozen shell around Jupiter, tidal flexing keeps a global saltwater ocean warm in total pitch darkness.", "Trace Jupiter's orbital Laplace resonance heating Europa's silicate seafloor and potential hydrothermal vents.", "Connects deep-sea Earth vent chemistry directly to icy-moon astrobiology cutaways.", "Europa cracked ice globe -> Io-Europa-Ganymede orbital tug -> tidal friction core -> seafloor plume vents.", 96, 96, 95, 94, 94, ["NASA Europa Clipper", "JPL", "Science Advances"]),
+        _entry("Why Do Satellites Need Einstein's Relativity Every Day Just to Guide Your Phone?", "Without relativistic clock corrections, GPS navigation would drift by 11 kilometers every single day.", "Contrast faster satellite clocks in weaker gravity (General Relativity) against slower moving clocks (Special Relativity).", "Turns abstract physics equations into a crisp 3D orbital constellation + timeline drift visual.", "Map pin drift -> 3D GPS constellation -> 38-microsecond daily offset -> atomic clock relativistic sync.", 95, 97, 96, 95, 91, ["Living Reviews in Relativity", "NIST Timekeeping", "NASA"]),
+        _entry("How Do Gravitational Waves Stretch and Squeeze Space Across Four-Kilometer Lasers?", "When two black holes collide a billion light-years away, the ripple passes right through Earth—shrinking steel mirrors by less than a proton's width.", "Visualize quadrupole spacetime strain and LIGO laser interferometry canceling mirror vibrations.", "Dramatic 3D binary inspiral + precision optical interferometer cutaway.", "Binary black holes spiraling -> quadrupole ripple sheet -> LIGO 4km vacuum arms -> photon phase cancellation.", 95, 97, 95, 93, 93, ["LIGO Scientific Collaboration", "Caltech", "Physical Review Letters"]),
+        _entry("Why Do Saturn's Rings Stay Paper-Thin Yet Stretch Wider Than Jupiter?", "Saturn's icy rings span 280,000 kilometers across—yet in most places they are barely 10 meters thick.", "Explain the Roche limit tidal shredding, inelastic ice-particle collisions flattening orbits, and shepherd moons.", "Gorgeous 3D orbiting ring disk cutaway + particle-collision plane damping.", "Icy moon inside Roche limit -> tidal breakup -> 3D tilted collision cascade -> razor-thin equatorial disk.", 96, 95, 94, 95, 92, ["NASA Cassini Archive", "Annual Review of Earth and Planetary Sciences", "ESA"]),
+        _entry("What Happens at the Invisible Edge Where Our Sun's Wind Ends?", "Over 18 billion kilometers away, Voyager 1 crossed the heliopause where the solar wind collides head-on with interstellar plasma.", "Map the termination shock, heliosheath turbulence, and how cosmic rays climb past the heliopause.", "Epoch-making deep-space explorer journey ideal for 3D heliosphere bow-shock + telemetry plot.", "Voyager 1 Golden Record launch -> solar wind bubble -> termination shock slow-down -> interstellar wall.", 94, 96, 94, 94, 94, ["NASA Voyager Interstellar Mission", "Nature Astronomy", "JPL"]),
+        _entry("Why Are There Rainstorms of Liquid Methane on Saturn's Moon Titan?", "Titan is the only world besides Earth with liquid rivers, lakes, and rain—but its weather runs on freezing hydrocarbons.", "Explore Titan's dense nitrogen haze, photochemical methane cycle, and cryogenic dunes.", "Alien-yet-familiar hydrological cycle on -179C icy bedrock.", "Orange nitrogen haze -> Huygens landing glimpse -> methane cloud condensation -> liquid hydrocarbon lake deltas.", 94, 95, 94, 94, 93, ["NASA Dragonfly Mission", "ESA Huygens", "Nature Geoscience"]),
+        _entry("How Can One Rogue Magnetar Tear Apart Signals Across Entire Galaxies?", "A magnetar's magnetic field is a quadrillion times stronger than Earth's—powerful enough to warp atoms into needles.", "Explain neutron star crust starquakes, star-quake fast radio bursts, and relativistic gamma flashes.", "High-contrast 3D field-line rupture + astrophysical timeline.", "Compass magnet vs magnetar -> twisted magnetic flux lines -> crust fracture snap -> gamma burst flash.", 94, 95, 93, 92, 95, ["NASA Chandra", "Nature", "McGill Pulsar Group"]),
+        _entry("Why Does the James Webb Telescope Use Gold-Plated Hexagons to See Back in Time?", "Because expanding space stretches ancient starlight into infrared heat, ordinary glass mirrors would miss the earliest galaxies.", "Trace cosmic redshift, cryogenic sunshield cooling, and folding beryllium-gold mirrors at Lagrange point L2.", "Crisp optical engineering + cosmic time-machine perspective.", "Hubble vs JWST wavelength split -> 18 gold beryllium hexagons -> L2 5-layer tennis-court sunshield -> stretched light.", 95, 96, 95, 95, 91, ["NASA Webb Science", "STScI", "ESA"]),
+        _entry("How Do Lagrange Points Let Spacecraft Hover Effortlessly Between Earth and the Sun?", "Out in deep space, five gravity sweet spots let telescopes orbit in lockstep with Earth using almost zero fuel.", "Show rotating-frame effective potential wells, halo orbits at L1/L2, and why L4/L5 hold Trojan asteroids.", "Elegant celestial mechanics contour plot + 3D Sun-Earth-L2 balance geometry.", "Two-body gravity tug -> rotating potential map -> L2 saddle point halo orbit -> minimal thruster station-keeping.", 93, 96, 94, 94, 92, ["NASA Goddard", "JPL Horizons", "ESA Flight Dynamics"]),
+        _entry("Why Are Almost All Galaxies Racing Away From Us Faster Every Billion Years?", "Instead of slowing down under gravity, cosmic expansion mysteriously hit the gas pedal around five billion years ago.", "Contrast Type Ia supernova standard candles against flat dark-energy density pushing spacetime apart.", "Big-question cosmology rendered via 3D expanding raisin-grid lattice + supernova brightness graph.", "Spectroscope redshift lines -> 1998 supernova surprise -> slowing vs accelerating curves -> spacetime grid stretch.", 93, 97, 95, 93, 90, ["Nobel Prize Physics 2011", "NASA WMAP/Planck", "Astrophysical Journal"]),
+        _entry("Could Giant Mirrors in Lunar Craters Solve Dark Polar Energy Shortages?", "At the Moon's south pole, crater floors never see the Sun—yet nearby rims stay bathed in sunlight over 80% of the year.", "Examine Earth's tiny 1.5-degree lunar axial tilt creating both Peaks of Eternal Light and cryogenic water-ice traps.", "Combines concrete lunar geometry with future Artemis habitat architecture.", "Lunar tilted axis geometry -> crater rim continuous sunlight -> shadowed ice core drill -> habitat beacon.", 92, 95, 93, 94, 93, ["NASA Artemis Science", "LRO Diviner Team", "Planetary Science Journal"]),
+        _entry("Why Did Kilonova Neutron Star Collisions Forge Nearly All the Gold on Earth?", "Stars can fuse elements up to iron—but the gold in a ring required two dead stars slamming together at near light speed.", "Trace rapid r-process neutron capture during binary neutron-star mergers before radioactive nuclei stabilize.", "Unforgettable cosmic-origin story connecting nuclear physics to gleaming gold crystals.", "Stellar fusion iron ceiling -> binary neutron star inspiral -> r-process neutron flood -> dispersed gold dust nebula.", 95, 97, 96, 94, 94, ["LIGO-Virgo-KAGRA", "Nature 2017 GW170817", "Max Planck Astrophysics"]),
+    ],
+    "story": [
+        _entry("The Vanishing Keepers of the Flannan Isles Lighthouse (Historical Mystery)", "In December 1900, a supply boat reached a remote Scottish lighthouse—only to find the lamp lit, a meal half-eaten, and all three keepers gone.", "Separate documented Northern Lighthouse Board inspection logs from later folklore ballads while reconstructing the Atlantic storm wave hypothesis.", "Atmospheric maritime true-mystery narrative ideal for 3D cliff lighthouse scenes paired with 2D logbook timelines.", "Stormy Outer Hebrides lighthouse -> Dec 26 relief landing -> verified logbook vs folklore ballad -> west cliff platform rogue swell.", 96, 94, 92, 95, 94, ["Northern Lighthouse Board 1900 Muirhead Report", "National Records of Scotland", "Wikipedia: Flannan Isles Lighthouse"], "mystery"),
+        _entry("Ernest Shackleton's 800-Mile Open-Boat Gamble Across the Southern Ocean (True Story)", "Crushed inside Antarctic pack ice, 28 sailors drifted on ice floes for months before five men sailed a 22-foot lifeboat into hurricane seas.", "Trace verified expedition logs from Elephant Island to South Georgia's icy peaks using celestial sextant navigation.", "Relentless human endurance anchored by exact GPS/sextant route maps and dramatic low-poly ocean geometry.", "Endurance timber crushing -> Elephant Island camp -> 22-ft James Caird compass crossing -> South Georgia glacier descent -> zero lives lost.", 96, 97, 94, 94, 92, ["Royal Geographical Society", "Shackleton 1919 South", "Scott Polar Research Institute"], "true_story"),
+        _entry("The Glassblower's Silent Clockmaker of 18th-Century Prague (Original Drama)", "When a blind astronomer's prized celestial clock stops on the eve of winter solstice, a young glass apprentice risks everything to read its hidden gear ratio by touch.", "Original fictional drama about craftsmanship, sensory patience, and loyalty—clearly presented as original fiction.", "Showcases TerraMind's Original Drama story engine with tactile close-ups, lantern light, and rhythmic clockwork tension.", "Snowy Prague tower -> jammed solstice escapement -> apprentice tracing gear teeth in darkness -> candle relit at midnight chime.", 94, 88, 86, 95, 95, ["TerraMind Original Fiction Bible (Unbound Fictional Drama)", "Museum of Decorative Arts Horology Motif Archive"], "original_drama"),
+        _entry("How Oral Folklore Remembered a 300-Year-Old Pacific Mega-Tsunami Without Written Records (Folklore)", "Long before seismographs existed, coastal indigenous stories across the Pacific Northwest preserved exact timing and warning signs of the 1700 Cascadia quake.", "Respect traditional Thunderbird-and-Whale oral narratives alongside geological buried-marsh tree-ring evidence showing how folklore encoded survival science.", "Bridges cultural tradition and paleoseismology while keeping oral tradition and stratigraphic evidence clearly labeled.", "Cedar coastline dusk -> traditional Thunderbird oral narrative -> ghost forest tree rings -> Jan 26 1700 Japanese orphan tsunami log.", 95, 96, 95, 94, 95, ["USGS Cascadia Paleoseismology", "Smithsonian / Atwater 2005", "Bulletin of the Seismological Society"], "folklore"),
+        _entry("The Lighthouse Boy Who Refused to Let the Flame Die in 1776 (Historical Drama)", "During an autumn gale off coastal New England, a twelve-year-old keeper's assistant had to improvise whale-oil wicks while ships circled sharp reefs outside.", "Historical dramatization blending documented Colonial lighthouse supply records with explicitly labeled dramatic character reconstruction.", "Balances human conflict, warmth, and historical maritime context inside crisp 75-second pacing.", "Swirling fog horn bell -> empty oil vat crisis -> documented storm window -> reconstructed climb & wick rescue -> dawn vessel safe.", 93, 89, 89, 94, 93, ["US Lighthouse Society Archives", "Coastal Maritime History"], "historical_drama"),
+        _entry("The Ghost Ship Mary Celeste: What the Cargo Evidence Really Said (True Story & Mystery)", "Found drifting upright in the Atlantic in 1872 with her crew vanished, the ship spawned wild sea-monster tales—yet her hold held a chemical clue.", "Contrast sensationalized Victorian legends against documented Admiralty court testimony involving nine leaking industrial alcohol barrels.", "Debunks supernatural embellishments cleanly with forensic timeline diagrams and 3D brigantine cutaway.", "1872 Azores sighting -> pristine cabin myth vs actual salt-wet logs -> nine leaking alcohol casks -> vapor flash-scare abandon-ship mistake.", 94, 95, 93, 94, 92, ["Nova Scotia Maritime Museum", "Gibraltar Vice-Admiralty Records", "Smithsonian Magazine"], "mystery"),
+        _entry("Icarus and Daedalus: What Greek Islanders Saw in the Cretan Labyrinth Legend (Mythology)", "Locked atop a stone fortress by King Minos, an inventor built wings from feathers and beeswax—warning his son never to fly too low or too high.", "Retell the classical Greek myth authentically while examining bronze-age Cretan palace architecture and the timeless hubris lesson.", "Honors cultural heritage with 3D Mediterranean tower/wings silhouette while strictly labeling mythic tradition vs archaeology.", "Knossos palace maze -> feather & wax wing assembly -> Aegean cliff launch -> sun-melted wax warning -> enduring cautionary myth.", 95, 94, 90, 95, 90, ["Perseus Digital Library (Ovid Metamorphoses)", "British Museum Cretan Collection"], "mythology"),
+        _entry("The Lone Telegraph Operator Who Saved 60 Ships Before Halifax Exploded (True Story)", "In December 1917, dispatcher Vince Coleman typed one frantic Morse warning to stop an incoming passenger train seconds before the largest man-made blast before 1945.", "Trace documented harbor collision minutes and real Morse dispatch logs honoring verified civic heroism without invented melodrama.", "Tight real-time countdown structure ideal for 2D Morse waveform & 3D harbor shockwave visualization.", "Halifax Narrows collision -> fire on SS Mont-Blanc -> Coleman Morse key tap 'Hold up the train' -> 9:04 AM blast -> train halted safely.", 95, 97, 94, 94, 93, ["Maritime Museum of the Atlantic", "Canadian Encyclopedia", "Halifax Relief Commission Archives"], "human_interest"),
+        _entry("The Watchmaker's Letter: A Forgotten Parcel Reaches Harbor 40 Years Late (Original Drama)", "Found wedged behind a sorting rack in a demolished seaside post office, an unopened 1954 envelope threatens to upend two retired neighbors' quiet rivalry.", "Character-driven original human-interest fiction exploring regret, grace, and unexpected forgiveness.", "Demonstrates emotional progression & subtle dramatic reversal using warm palette lighting.", "Dusty post-office beam demolition -> brass-stamped 1954 letter -> parallel elderly porches -> turning-point doorstep knock -> quiet reconciliation.", 92, 87, 85, 95, 94, ["TerraMind Original Fiction Bible (Human Interest Fiction)", "Postal History Epistolary Narrative Tradition"], "original_drama"),
+        _entry("Krakatoa 1883: How Sailors Heard the Sound Around the World Four Times (Historical Drama)", "At 10:02 AM over the Sunda Strait, an island tore itself apart so violently that pressure barometers on the opposite side of Earth spiked days later.", "Blend ship-captain barograph records and Royal Society witness logs with labeled dramatic bridge reconstruction.", "Unites terrifying geological scale with intimate deck-level human testimony.", "Sunda Strait vessel bridge -> crimson dusk prelude -> 10:02 AM acoustic rupture -> global barograph 4-lap ripple -> blue moons & Edvard Munch sky.", 96, 96, 95, 94, 93, ["Royal Society Krakatoa Committee Report 1888", "NOAA Tsunamis Archive"], "historical_drama"),
+        _entry("Amaterasu and the Heavenly Rock Cave (Japanese Mythology)", "When storms drove the sun goddess behind a boulder door, the world plunged into frost until the gods staged music, laughter, and a bronze mirror outside.", "Preserve the classical Kojiki mythological narrative clearly within Shinto cultural tradition.", "Celebrates vibrant symbolic storytelling with layered glowing cave-door silhouettes and bronze-mirror reveal.", "Darkened Shinto mountain valley -> Ame-no-Uzume rhythm -> sacred sakaki mirror -> curious crack in boulder -> sunlight restored.", 94, 94, 91, 95, 93, ["Kojiki Archive", "Encyclopedia of Shinto (Kokugakuin University)"], "mythology"),
+        _entry("The 1914 Christmas Truce: Real Letters From Muddy Trenches (True Story)", "Along frozen Flanders fields on Christmas Eve 1914, enemy soldiers first heard familiar carols drifting across no-man's-land.", "Present documented Imperial War Museum letters and diary entries distinguishing verified pockets of truce from later romanticized myths.", "Deeply human historical storytelling grounded strictly in authenticated soldier correspondence.", "Frozen trench twilight -> 'Stille Nacht' across barbed wire -> documented handshake & button swap -> whistle back to war on Dec 26.", 95, 97, 95, 94, 91, ["Imperial War Museum Archives", "Library of Congress WWI Correspondence"], "true_story"),
+        _entry("The Diver Who Found a Forgotten Bronze Computer off Antikythera (Human Interest & Mystery)", "Sheltering from an Easter storm in 1900, Greek sponge diver Elias Stadiatis stumbled upon marble arms jutting out of seabed sand—and a lump of corroded bronze.", "Follow the real 1900 discovery and X-ray tomography unraveling 30 precision astronomical gears.", "Natural hook-and-reveal arc pairing 3D sunken shipwreck exploration with precision mechanical gear animation.", "Aegean storm shelter dive -> marble arm in sand -> forgotten corroded lump splits -> 2005 X-ray reveals eclipse-predicting gears.", 95, 97, 96, 94, 93, ["Nature (Freeth et al.)", "National Archaeological Museum Athens"], "human_interest"),
+        _entry("The Weaver's Salt Lamp: A Coastal Tale of Lost Nets (Folklore)", "Along storm-swept northern fjords, fishermen whispered that anyone who shared half a tallow candle at the dock would always find the harbor light through thick fog.", "Traditional coastal parable framed transparently as regional maritime folklore about generosity.", "High-contrast lantern glow aesthetic teaching emotional resonance within 75 seconds.", "Fogbound wooden pier -> weaver sharing last salt lamp -> sudden squall blackout -> beacon reflection guiding skiff home.", 92, 89, 88, 95, 94, ["Nordic Maritime Folklore Collections", "Norsk Folkemuseum Coastal Tradition"], "folklore"),
+        _entry("Apollo 13's Square-Peg CO2 Scrubber: Eight Minutes to Save the Cabin (Historical Drama)", "With oxygen tanks crippled 320,000 kilometers from Earth, astronauts had square cartridges that refused to fit round sockets—while carbon dioxide climbed toward lethal levels.", "Documented Mission Control engineering improvisation paired with respectful dramatic pacing.", "Crisp real-life problem-solving drama uniting card-table duct-tape mockup and spacecraft survival.", "Exploded SM bay -> Mission Control chalk-board crisis -> plastic bag & duct-tape adapter -> lunar swing-by splashdown.", 96, 98, 95, 95, 92, ["NASA Apollo 13 Flight Journal", "Smithsonian Air & Space"], "true_story"),
+    ],
 }
+
+# Preserve existing curated Technology topics inside Science pool (per Phase 2 Section 3.1)
+if "technology" in TOPIC_CANDIDATE_POOL:
+    TOPIC_CANDIDATE_POOL["science"].extend(TOPIC_CANDIDATE_POOL.pop("technology"))
 
 
 # ---------------------------------------------------------------------------
@@ -1119,14 +1151,18 @@ class TopicRadarManager:
         self.db = db
         self.jobs_dir = Path(jobs_dir) if jobs_dir else None
 
+    def _normalize_category(self, category: str) -> str:
+        low = str(category or "").lower().strip()
+        return LEGACY_CATEGORY_MAP.get(low, low)
+
     def _excluded_titles(self, *, include_currently_suggested: bool = False) -> list[str]:
         titles = collect_existing_topics(self.db, self.jobs_dir)
-        all_rows = self.db.list_topic_suggestions(include_archived=True, limit=1000)
+        all_rows = self.db.list_topic_suggestions(include_archived=True, limit=1500)
         for row in all_rows:
             st = str(row.get("status") or "").upper()
-            if st in ("PRODUCED", "PRODUCING", "REJECTED", "SAVED"):
+            if st in ("PRODUCED", "PRODUCING", "COMPLETED", "IN_PRODUCTION", "SELECTED", "RESEARCHING", "SCRIPTING", "REJECTED", "DUPLICATE", "BLOCKED", "SAVED"):
                 titles.append(str(row.get("title") or ""))
-            elif include_currently_suggested and st in ("SUGGESTED", "ARCHIVED"):
+            elif include_currently_suggested and st in ("SUGGESTED", "DISCOVERED", "REVIEWED", "ARCHIVED", "EXPIRED"):
                 titles.append(str(row.get("title") or ""))
         return titles
 
@@ -1135,12 +1171,12 @@ class TopicRadarManager:
         return f"tr_{category[:3]}_{digest}"
 
     def ensure_initial_suggestions(self, *, probe_live_sources: bool = False) -> list[dict[str, Any]]:
-        """Guarantee 5 active suggestions per category (25 total) on first load."""
-        existing = self.db.list_topic_suggestions(include_archived=False, limit=500)
+        """Guarantee 5 active suggestions per category (30 total across 6 categories) on first load."""
+        existing = self.db.list_topic_suggestions(include_archived=False, limit=600)
         active_by_cat: dict[str, int] = {c: 0 for c in CATEGORIES}
         for row in existing:
-            if row["status"] in ("SUGGESTED", "SAVED"):
-                cat = str(row.get("category") or "")
+            if row["status"] in ("SUGGESTED", "SAVED", "SELECTED", "DISCOVERED"):
+                cat = self._normalize_category(str(row.get("category") or ""))
                 if cat in active_by_cat:
                     active_by_cat[cat] += 1
 
@@ -1151,9 +1187,32 @@ class TopicRadarManager:
                 per_category=5,
                 replace_unsaved=False,
                 probe_live_sources=probe_live_sources,
+                live_discovery=False,
                 target_fill=active_by_cat,
             )
         return self.list_active_suggestions()
+
+    def refresh_topics(
+        self,
+        *,
+        categories: list[str] | tuple[str, ...] = CATEGORIES,
+        per_category: int = 5,
+        refresh_request_id: str | None = None,
+        live_discovery: bool = True,
+        allow_curated_fallback: bool = True,
+        replace_unsaved: bool = True,
+    ) -> dict[str, Any]:
+        """Explicit Phase 2 Topic Radar refresh with live discovery, semantic dedup & honest NO_NEW_QUALIFIED_TOPICS."""
+        return self.generate_batch(
+            categories=categories,
+            per_category=per_category,
+            replace_unsaved=replace_unsaved,
+            probe_live_sources=live_discovery,
+            live_discovery=live_discovery,
+            allow_curated_fallback=allow_curated_fallback,
+            refresh_request_id=refresh_request_id,
+            allow_archive_recycle=False,
+        )
 
     def generate_batch(
         self,
@@ -1162,15 +1221,35 @@ class TopicRadarManager:
         per_category: int = 5,
         replace_unsaved: bool = True,
         probe_live_sources: bool = False,
+        live_discovery: bool = False,
+        allow_curated_fallback: bool = True,
         target_fill: dict[str, int] | None = None,
+        refresh_request_id: str | None = None,
+        allow_archive_recycle: bool = False,
     ) -> dict[str, Any]:
         """Generate a genuinely fresh, non-duplicate batch of scored suggestions."""
-        cats = [c.lower().strip() for c in categories if c.lower().strip() in CATEGORIES]
+        norm_cats = [self._normalize_category(c) for c in categories]
+        cats = [c for c in dict.fromkeys(norm_cats) if c in CATEGORIES]
         if not cats:
             cats = list(CATEGORIES)
 
-        # Record titles we must exclude BEFORE archiving current unsaved batch so Refresh
-        # produces genuinely NEW suggestions rather than recycling the exact same 5 cards!
+        req_id = refresh_request_id or f"ref_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+        prior_refreshes = self.db.list_topic_refresh_requests(limit=200)
+        refresh_idx = len(prior_refreshes) + 1
+        strategies = (
+            ["openalex_scholarly", "crossref_doi", "wikipedia_context", "story_folklore", "curated_fallback"]
+            if live_discovery
+            else ["curated_catalog", "semantic_deduplication"]
+        )
+        self.db.record_topic_refresh_request(
+            refresh_request_id=req_id,
+            category_scope=",".join(cats),
+            strategies=strategies,
+            provider_used="live_discovery" if live_discovery else "curated_reserve",
+            status="RUNNING",
+        )
+
+        # Exclude prior/shown suggestions BEFORE archiving unsaved batch so Refresh never recycles cards
         excluded = self._excluded_titles(include_currently_suggested=replace_unsaved)
         prior_existing_for_scoring = collect_existing_topics(self.db, self.jobs_dir)
 
@@ -1181,7 +1260,11 @@ class TopicRadarManager:
 
         batch_id = f"batch_{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
         created_items: list[dict[str, Any]] = []
-        now = _utc_now()
+        now = _discovery_utc_now()
+        source_status_by_cat: dict[str, Any] = {}
+        total_candidates_seen = 0
+        duplicates_filtered = 0
+        fallback_used = False
 
         for cat in cats:
             needed = per_category
@@ -1190,24 +1273,38 @@ class TopicRadarManager:
             if needed <= 0:
                 continue
 
-            pool = list(TOPIC_CANDIDATE_POOL.get(cat) or [])
+            live_pool: list[dict[str, Any]] = []
+            if live_discovery:
+                live_pool, cat_src_status = discover_live_candidates_for_category(cat, refresh_index=refresh_idx)
+                source_status_by_cat[cat] = cat_src_status
+            else:
+                source_status_by_cat[cat] = {"curated_reserve": {"status": "OK"}}
+
+            curated_pool = list(TOPIC_CANDIDATE_POOL.get(cat) or []) if allow_curated_fallback else []
+            combined_pool = list(live_pool)
+            if allow_curated_fallback:
+                combined_pool.extend(curated_pool)
+
             chosen_for_cat: list[dict[str, Any]] = []
-            # Pass 1: strictly exclude produced, rejected, saved, AND previously shown/archived suggestions
-            for cand in pool:
+            for idx_cand, cand in enumerate(combined_pool):
                 if len(chosen_for_cat) >= needed:
                     break
+                total_candidates_seen += 1
                 title = cand["title"]
                 if any(compute_topic_similarity(title, ex) >= self.NEAR_DUPLICATE_THRESHOLD for ex in excluded):
+                    duplicates_filtered += 1
                     continue
                 if any(compute_topic_similarity(title, ch["title"]) >= self.NEAR_DUPLICATE_THRESHOLD for ch in chosen_for_cat):
+                    duplicates_filtered += 1
                     continue
+                if live_discovery and idx_cand >= len(live_pool):
+                    fallback_used = True
                 chosen_for_cat.append(cand)
 
-            # Pass 2 (only if user has refreshed through the ENTIRE 15-topic category pool):
-            # allow unproduced/unrejected archived evergreen ideas ONLY after excluding produced/rejected/saved
-            if len(chosen_for_cat) < needed:
+            # Only when explicitly opted in (legacy backfill, NEVER explicit Refresh):
+            if allow_archive_recycle and len(chosen_for_cat) < needed:
                 hard_excluded = self._excluded_titles(include_currently_suggested=False)
-                for cand in pool:
+                for cand in curated_pool:
                     if len(chosen_for_cat) >= needed:
                         break
                     title = cand["title"]
@@ -1218,13 +1315,34 @@ class TopicRadarManager:
                     chosen_for_cat.append(cand)
 
             for cand in chosen_for_cat:
-                live_hits = _probe_crossref_scholarly_hits(cand["title"]) if probe_live_sources else None
+                live_hits = _probe_crossref_scholarly_hits(cand["title"]) if (probe_live_sources and not live_discovery) else None
                 scored = score_topic_candidate(
                     cand,
                     existing_topics=prior_existing_for_scoring,
                     live_trend_score=None,
                     live_scholarly_hits=live_hits,
                 )
+                src_avail = (
+                    f"LIVE_DISCOVERY ({cand.get('discovery_strategy', 'multi_source')})"
+                    if cand.get("bucket") == "live_discovery"
+                    else scored["source_availability"]
+                )
+                meta = {
+                    "refresh_request_id": req_id,
+                    "short_description": cand.get("short_description") or cand["synopsis"][:260],
+                    "potential_hook": cand.get("potential_hook") or cand["hook"],
+                    "storytelling_angle": cand.get("storytelling_angle") or cand["narrative_angle"],
+                    "audience_interest_estimate": cand.get("audience_interest_estimate") or round(0.55 * scored["novelty_score"] + 0.45 * scored["visual_potential"], 1),
+                    "estimate_not_analytics": True,
+                    "production_complexity": cand.get("production_complexity") or "medium",
+                    "recommended_duration_seconds": cand.get("recommended_duration_seconds") or 80,
+                    "suggested_visual_treatment": cand.get("suggested_visual_treatment") or "70% 2D Motion Graphics + 30% Low-Poly 3D",
+                    "suggested_title": cand.get("suggested_title") or cand["title"][:92],
+                    "suggested_thumbnail_concept": cand.get("suggested_thumbnail_concept") or f"Visual cutaway + 2-word question hook for {cand['title'][:38]}",
+                    "discovered_at": cand.get("discovered_at") or now,
+                    "discovery_strategy": cand.get("discovery_strategy") or ("curated_catalog" if not live_discovery else "live_curated_fallback"),
+                    "story_subtype": cand.get("story_subtype"),
+                }
                 item = {
                     "suggestion_id": self._make_suggestion_id(cat, cand["title"], batch_id),
                     "batch_id": batch_id,
@@ -1235,7 +1353,7 @@ class TopicRadarManager:
                     "synopsis": cand["synopsis"],
                     "why_interesting": cand["why_interesting"],
                     "visual_potential": scored["visual_potential"],
-                    "source_availability": scored["source_availability"],
+                    "source_availability": src_avail,
                     "source_refs": list(cand.get("source_refs") or []),
                     "novelty_score": scored["novelty_score"],
                     "overall_score": scored["overall_score"],
@@ -1244,6 +1362,8 @@ class TopicRadarManager:
                     "trend_status": scored["trend_status"],
                     "status": "SUGGESTED",
                     "job_id": None,
+                    "metadata": meta,
+                    **meta,
                     "created_at": now,
                     "updated_at": now,
                 }
@@ -1258,14 +1378,43 @@ class TopicRadarManager:
                     normalized_title=item["normalized_title"],
                     category=item["category"],
                     event_type="SUGGESTED",
-                    details={"batch_id": batch_id, "overall_score": item["overall_score"]},
+                    details={"batch_id": batch_id, "refresh_request_id": req_id, "overall_score": item["overall_score"]},
                 )
 
+        if created_items:
+            final_status = "SUCCESS"
+            provider_lbl = (
+                "live_discovery+curated_fallback"
+                if (live_discovery and fallback_used)
+                else ("live_discovery" if live_discovery else "curated_reserve")
+            )
+        else:
+            final_status = "NO_NEW_QUALIFIED_TOPICS"
+            provider_lbl = "live_discovery" if live_discovery else "curated_reserve"
+
+        self.db.update_topic_refresh_request(
+            req_id,
+            status=final_status,
+            source_status=source_status_by_cat,
+            provider_used=provider_lbl,
+            candidates_discovered=total_candidates_seen,
+            duplicates_filtered=duplicates_filtered,
+            saved_count=len(created_items),
+        )
+
         return {
+            "refresh_request_id": req_id,
+            "status": final_status,
             "batch_id": batch_id,
+            "discovered_at": now,
+            "provider_used": provider_lbl,
+            "fallback_used": fallback_used,
             "categories_refreshed": cats,
             "archived_previous_count": archived_count,
+            "candidates_discovered": total_candidates_seen,
+            "duplicates_filtered": duplicates_filtered,
             "generated_count": len(created_items),
+            "source_status": source_status_by_cat,
             "suggestions": created_items,
             "trend_signal_note": (
                 "Live external trend/search-volume API is not configured; trend_signals is marked "

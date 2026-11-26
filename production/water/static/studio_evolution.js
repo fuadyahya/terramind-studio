@@ -370,6 +370,9 @@
     const cats = res.data.categories || [];
     const items = res.data.suggestions || [];
 
+    const latestRefresh = res.data.latest_refresh || null;
+    const refreshBanner = state.radarNoticeHtml || (latestRefresh ? `<div class="tm-notice"><strong>Latest Refresh:</strong> <code>${esc(latestRefresh.status || 'UNKNOWN')}</code> · Selected: <strong>${esc(latestRefresh.selected_count || 0)}</strong> · Generated: ${esc(latestRefresh.completed_at || latestRefresh.created_at || 'n/a')}${latestRefresh.error_message ? ` · ${esc(latestRefresh.error_message)}` : ''}</div>` : '');
+
     root.innerHTML = `
       <div class="tm-section-head">
         <div>
@@ -377,13 +380,13 @@
           <h1>Topic Radar</h1>
         </div>
         <div class="tm-pill-row">
-          <button type="button" class="ghost" id="tm-radar-refresh-cat">${state.radarCategory === 'all' ? 'Refresh All 5 Pillars' : `Refresh ${esc(state.radarCategory)}`}</button>
-          <button type="button" id="tm-radar-refresh-all">Generate Fresh Batch (25)</button>
+          <button type="button" class="ghost" id="tm-radar-refresh-cat">${state.radarCategory === 'all' ? 'Refresh All 6 Pillars' : `Refresh ${esc(state.radarCategory)}`}</button>
+          <button type="button" id="tm-radar-refresh-all">Generate Fresh Batch (30)</button>
         </div>
       </div>
       <div class="tm-notice">
-        <strong>Transparent Scoring:</strong> Weighted across Visual Potential, Source Quality, Novelty, Educational Value, Production Feasibility, and Historical Distinctness.
-        <strong>Trend Signals:</strong> honestly marked <code>UNAVAILABLE</code> (no live trend API configured; excluded from weights, never fabricated).
+        <strong>Transparent Scoring:</strong> Weighted across Visual Potential, Source Quality, Novelty, Educational Value, Production Feasibility, and Historical Distinctness across all 6 pillars (<code>Science</code>, <code>History</code>, <code>Space</code>, <code>Psychology</code>, <code>Phenomena</code>, <code>Story</code>).
+        <strong>Discovery:</strong> Queries live sources (OpenAlex, Crossref, Wikipedia) and deduplicates semantically before suggesting.
         <strong>One-Click Produce</strong> runs the normal TerraMind pipeline and <strong>never publishes automatically</strong>.
       </div>
       <div class="tm-toolbar">
@@ -401,7 +404,7 @@
         </select>
         <label class="chk" style="margin-left:auto"><input type="checkbox" id="tm-radar-demo"> Demo mode (offline test)</label>
       </div>
-      <div id="tm-radar-msg"></div>
+      <div id="tm-radar-msg">${refreshBanner}</div>
       <div class="tm-grid-3">
         ${items.map((s) => renderRadarCard(s)).join('') || '<div class="tm-card"><p class="muted">No topic suggestions match this filter.</p></div>'}
       </div>`;
@@ -414,17 +417,41 @@
 
     const doRefresh = async (cat) => {
       const msg = root.querySelector('#tm-radar-msg');
-      if (msg) msg.innerHTML = '<div class="tm-notice">Generating fresh non-duplicate topic batch…</div>';
+      const rAllBtn = root.querySelector('#tm-radar-refresh-all');
+      const rCatBtn = root.querySelector('#tm-radar-refresh-cat');
+      if (rAllBtn) rAllBtn.disabled = true;
+      if (rCatBtn) rCatBtn.disabled = true;
+      if (msg) msg.innerHTML = '<div class="tm-notice">Discovering fresh non-duplicate topics from live sources…</div>';
+      const reqId = `ui_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
       const r = await apiJson('api/radar/refresh', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ category: cat || 'all' }),
+        body: JSON.stringify({ category: cat || 'all', refresh_request_id: reqId, live_discovery: true }),
       });
-      if (!r.ok && msg) {
-        msg.innerHTML = `<div class="tm-notice err">${esc(r.data.error || 'Refresh failed')}</div>`;
+      if (rAllBtn) rAllBtn.disabled = false;
+      if (rCatBtn) rCatBtn.disabled = false;
+      if (!r.ok) {
+        state.radarNoticeHtml = `<div class="tm-notice err">${esc(r.data.error || 'Refresh failed')} <button type="button" class="ghost tm-btn-sm" id="tm-radar-retry">Retry</button></div>`;
+        if (msg) {
+          msg.innerHTML = state.radarNoticeHtml;
+          const retryBtn = root.querySelector('#tm-radar-retry');
+          if (retryBtn) retryBtn.onclick = () => doRefresh(cat);
+        }
         return;
       }
-      renderRadar(root);
+      const st = r.data.status || 'SUCCESS';
+      if (st === 'NO_NEW_QUALIFIED_TOPICS') {
+        state.radarNoticeHtml = `<div class="tm-notice"><strong>NO_NEW_QUALIFIED_TOPICS:</strong> ${esc(r.data.message || 'All discovered candidates were already covered or rejected.')}</div>`;
+      } else if (st === 'ERROR') {
+        state.radarNoticeHtml = `<div class="tm-notice err"><strong>Refresh Error:</strong> ${esc(r.data.error_message || 'Discovery failed')} <button type="button" class="ghost tm-btn-sm" id="tm-radar-retry">Retry</button></div>`;
+      } else if (r.data.fallback_used) {
+        state.radarNoticeHtml = `<div class="tm-notice"><strong>Refreshed (${esc(r.data.selected_count || 0)} topics)</strong> using curated reserve fallback (live sources partial/unavailable). Deduplicated: ${esc(r.data.dedup_rejected_count || 0)}.</div>`;
+      } else {
+        state.radarNoticeHtml = `<div class="tm-notice"><strong>Refreshed (${esc(r.data.selected_count || 0)} fresh topics)</strong> · Discovered: ${esc(r.data.discovered_count || 0)} · Deduplicated: ${esc(r.data.dedup_rejected_count || 0)}.</div>`;
+      }
+      await renderRadar(root);
+      const retryAfter = root.querySelector('#tm-radar-retry');
+      if (retryAfter) retryAfter.onclick = () => doRefresh(cat);
     };
     const rAll = root.querySelector('#tm-radar-refresh-all');
     if (rAll) rAll.onclick = () => doRefresh('all');
@@ -518,6 +545,7 @@
           <p class="detail" style="margin-top:4px"><strong style="color:#fbbf24">Visual Angle:</strong> ${esc(s.narrative_angle)}</p>
           <div style="margin:10px 0">
             <div class="detail">Visual Potential: <strong>${esc(s.visual_potential)}/100</strong> · Novelty: <strong>${esc(s.novelty_score)}/100</strong> · ≤90s Fit: <strong>${esc((bd.production_feasibility && bd.production_feasibility.duration_90s_feasibility) || (bd.production_feasibility && bd.production_feasibility.score) || 90)}/100</strong></div>
+            ${s.recommended_duration_seconds || s.suggested_visual_treatment ? `<div class="detail" style="margin-top:4px">${s.recommended_duration_seconds ? `Est. Duration: <strong>${esc(s.recommended_duration_seconds)}s</strong>` : ''}${s.audience_interest_estimate ? ` · Audience Fit: <strong>${esc(s.audience_interest_estimate)}/100</strong>` : ''}${s.suggested_visual_treatment ? ` · Mix: <strong>${esc(s.suggested_visual_treatment)}</strong>` : ''}</div>` : ''}
             <div class="tm-score-bar"><div class="tm-score-fill" style="width:${Math.min(100, Math.round(s.overall_score || 0))}%"></div></div>
           </div>
           <details style="margin:8px 0">

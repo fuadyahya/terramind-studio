@@ -1,7 +1,7 @@
 """SQLite Schema definitions and migrations for TerraMind Content Factory."""
 from __future__ import annotations
 
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 
 SCHEMA_V1 = """
 -- Schema migrations table
@@ -592,3 +592,29 @@ CREATE TABLE IF NOT EXISTS improvement_experiments (
 
 CREATE INDEX IF NOT EXISTS idx_impr_exp_status ON improvement_experiments(status, created_at);
 """
+
+# ---------------------------------------------------------------------------
+# v6 — Phase 2 Topic Radar Live Discovery & Refresh Lifecycle
+# ---------------------------------------------------------------------------
+SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS topic_refresh_requests (
+    refresh_request_id TEXT PRIMARY KEY,
+    requested_at TEXT NOT NULL,
+    completed_at TEXT,
+    category_scope TEXT NOT NULL,
+    strategies_json TEXT NOT NULL DEFAULT '[]',
+    source_status_json TEXT NOT NULL DEFAULT '{}',
+    provider_used TEXT NOT NULL DEFAULT 'hybrid',
+    candidates_discovered INTEGER NOT NULL DEFAULT 0,
+    duplicates_filtered INTEGER NOT NULL DEFAULT 0,
+    saved_count INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'RUNNING',
+    error_details TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_topic_refresh_req_time ON topic_refresh_requests(requested_at DESC);
+"""
+
+SCHEMA_V6_ALTERS = [
+    "ALTER TABLE topic_suggestions ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'",
+]

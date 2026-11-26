@@ -21,6 +21,8 @@ from database.schema import (
     SCHEMA_V3_ALTERS,
     SCHEMA_V4,
     SCHEMA_V5,
+    SCHEMA_V6,
+    SCHEMA_V6_ALTERS,
 )
 
 logger = logging.getLogger(__name__)
@@ -169,6 +171,24 @@ class DatabaseManager:
                     "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
                     (5, now_v5,
                      "Production Readiness & Google AI Ecosystem: provider registry/quota monitor, Gemini review, daily queue, rights/monetization, autonomous improvement"),
+                )
+
+            if current_version < 6:
+                logger.info("Applying schema migration v6 to %s", self.db_path)
+                conn.executescript(SCHEMA_V6)
+                existing_cols = {
+                    row[1] for row in conn.execute("PRAGMA table_info(topic_suggestions);").fetchall()
+                }
+                for stmt in SCHEMA_V6_ALTERS:
+                    if "ADD COLUMN metadata_json" in stmt and "metadata_json" in existing_cols:
+                        continue
+                    try:
+                        conn.execute(stmt)
+                    except sqlite3.OperationalError:
+                        pass
+                conn.execute(
+                    "INSERT INTO schema_migrations (version, applied_at, description) VALUES (?, ?, ?);",
+                    (6, utc_now(), "Phase 2 Topic Radar: live discovery refresh requests & rich topic metadata"),
                 )
 
     def backup(self, destination: Path | str | None = None) -> Path:
@@ -604,10 +624,11 @@ class DatabaseManager:
                     "INSERT INTO topic_suggestions "
                     "(suggestion_id, batch_id, category, title, normalized_title, hook, synopsis, why_interesting, "
                     "visual_potential, source_availability, source_refs_json, novelty_score, overall_score, "
-                    "score_breakdown_json, narrative_angle, trend_status, status, job_id, created_at, updated_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                    "score_breakdown_json, narrative_angle, trend_status, status, job_id, metadata_json, created_at, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(suggestion_id) DO UPDATE SET "
                     "overall_score=excluded.overall_score, score_breakdown_json=excluded.score_breakdown_json, "
+                    "metadata_json=excluded.metadata_json, "
                     "status=excluded.status, job_id=COALESCE(excluded.job_id, topic_suggestions.job_id), updated_at=excluded.updated_at;",
                     (
                         sid,
@@ -628,6 +649,7 @@ class DatabaseManager:
                         str(item.get("trend_status") or "UNAVAILABLE"),
                         str(item.get("status") or "SUGGESTED"),
                         item.get("job_id"),
+                        json.dumps(item.get("metadata") or {}),
                         str(item.get("created_at") or now),
                         now,
                     ),
@@ -640,6 +662,14 @@ class DatabaseManager:
         d = dict(row)
         d["source_refs"] = json.loads(d.pop("source_refs_json", "[]") or "[]")
         d["score_breakdown"] = json.loads(d.pop("score_breakdown_json", "{}") or "{}")
+        raw_meta = d.pop("metadata_json", "{}") if "metadata_json" in d else "{}"
+        meta = json.loads(raw_meta or "{}") if isinstance(raw_meta, str) else {}
+        if isinstance(meta, dict):
+            d["metadata"] = meta
+            for k, v in meta.items():
+                d.setdefault(k, v)
+        else:
+            d["metadata"] = {}
         return d
 
     def list_topic_suggestions(
@@ -757,6 +787,82 @@ class DatabaseManager:
                 d["details"] = json.loads(d.pop("details_json", "{}") or "{}")
                 out.append(d)
             return out
+
+    def record_topic_refresh_request(
+        self,
+        *,
+        refresh_request_id: str,
+        category_scope: str,
+        strategies: list[str],
+        provider_used: str = "live_discovery",
+        status: str = "RUNNING",
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self.transaction() as conn:
+            conn.execute(
+                "INSERT INTO topic_refresh_requests "
+                "(refresh_request_id, requested_at, category_scope, strategies_json, source_status_json, provider_used, status) "
+                "VALUES (?, ?, ?, ?, '{}', ?, ?);",
+                (refresh_request_id, now, category_scope, json.dumps(strategies), provider_used, status),
+            )
+            row = conn.execute(
+                "SELECT * FROM topic_refresh_requests WHERE refresh_request_id = ?;",
+                (refresh_request_id,),
+            ).fetchone()
+            return self._decode_refresh_row(row)
+
+    def update_topic_refresh_request(
+        self,
+        refresh_request_id: str,
+        *,
+        status: str,
+        source_status: dict[str, Any] | None = None,
+        provider_used: str | None = None,
+        candidates_discovered: int = 0,
+        duplicates_filtered: int = 0,
+        saved_count: int = 0,
+        error_details: str | None = None,
+    ) -> dict[str, Any] | None:
+        now = utc_now()
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE topic_refresh_requests SET "
+                "completed_at = ?, status = ?, source_status_json = COALESCE(?, source_status_json), "
+                "provider_used = COALESCE(?, provider_used), candidates_discovered = ?, "
+                "duplicates_filtered = ?, saved_count = ?, error_details = ? "
+                "WHERE refresh_request_id = ?;",
+                (
+                    now,
+                    status,
+                    json.dumps(source_status) if source_status is not None else None,
+                    provider_used,
+                    int(candidates_discovered),
+                    int(duplicates_filtered),
+                    int(saved_count),
+                    error_details,
+                    refresh_request_id,
+                ),
+            )
+            row = conn.execute(
+                "SELECT * FROM topic_refresh_requests WHERE refresh_request_id = ?;",
+                (refresh_request_id,),
+            ).fetchone()
+            return self._decode_refresh_row(row) if row else None
+
+    @staticmethod
+    def _decode_refresh_row(row: sqlite3.Row) -> dict[str, Any]:
+        d = dict(row)
+        d["strategies"] = json.loads(d.pop("strategies_json", "[]") or "[]")
+        d["source_status"] = json.loads(d.pop("source_status_json", "{}") or "{}")
+        return d
+
+    def list_topic_refresh_requests(self, limit: int = 30) -> list[dict[str, Any]]:
+        with self.transaction() as conn:
+            rows = conn.execute(
+                "SELECT * FROM topic_refresh_requests ORDER BY requested_at DESC LIMIT ?;",
+                (max(1, int(limit)),),
+            ).fetchall()
+            return [self._decode_refresh_row(r) for r in rows]
 
     # --- Water 4.0 Evolution: Platform Accounts (Encrypted Credentials Vault) ---
 
