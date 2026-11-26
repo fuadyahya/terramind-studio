@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""TerraMind Studio — Unified One-Command End-to-End Production CLI.
+"""TerraMind Studio — Maintenance / 1080p30 Profile CLI Runner.
+
+Canonical studio web & CLI workflow uses `production.water.pipeline.ScreeningRoomPipeline`
+(`production/water/site.py` and `studio.py produce`). This script is maintained for
+1080p30 profile builds and multi-agent resilience integration workflows.
 
 Executes the complete educational video production pipeline with explicit stage statuses
 (`NOT_STARTED`, `RUNNING`, `PASSED`, `NEEDS_REVISION`, `BLOCKED`, `FAILED`), resume

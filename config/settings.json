@@ -46,7 +46,7 @@
     "primary": "gemini",
     "fallback": "ollama",
     "allow_fallback": false,
-    "max_concurrency": 2,
+    "max_concurrency": 1,
     "deploy": {
       "_comment": "DeepSeek V4.1 Flash via Deploy Models (OpenAI-compatible). Explicitly selectable alternative. Credentials and endpoint come from the environment: DEPLOY_API_KEY, DEPLOY_BASE_URL, DEPLOY_MODEL. Never commit keys.",
       "base_url": "https://api-cdn.deploy.com/api/v1",

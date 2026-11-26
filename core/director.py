@@ -1,3 +1,9 @@
+"""LEGACY CLI ORCHESTRATOR (`studio.py run`) — Development/Legacy 12-Agent Draft Runner.
+
+Canonical live production uses `production.water.pipeline.ScreeningRoomPipeline`
+orchestrated via `production.water.site` / `studio.py produce` / `core.production_orchestrator`.
+Kept intact for backward-compatible CLI tests and 12-agent inspection.
+"""
 from __future__ import annotations
 
 import json

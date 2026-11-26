@@ -81,6 +81,9 @@ class CheckpointStore:
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(str(self.db_path), timeout=30.0)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA busy_timeout=30000;")
+        conn.execute("PRAGMA synchronous=NORMAL;")
         return conn
 
     def _init_db(self) -> None:
@@ -234,3 +237,77 @@ class CheckpointStore:
             error_details=error_details,
             failover_events=failover_events,
         )
+
+    def verify_checkpoint_integrity(
+        self,
+        job_id: str,
+        *,
+        mark_corrupted_recoverable: bool = True,
+    ) -> dict[str, Any]:
+        """Verify every PASSED checkpoint artifact exists, matches SHA-256, and parses if JSON."""
+        checkpoints = self.list_job_checkpoints(job_id)
+        valid_stages: list[str] = []
+        corrupted_stages: list[dict[str, str]] = []
+
+        for cp in checkpoints:
+            stage_id = str(cp.get("stage_id") or "")
+            if cp.get("status") != "PASSED":
+                continue
+            out_raw = str(cp.get("output_artifact_path") or "").strip()
+            if not out_raw:
+                valid_stages.append(stage_id)
+                continue
+            out_p = Path(out_raw)
+            reason = ""
+            if not out_p.is_file() or out_p.stat().st_size == 0:
+                reason = "output artifact missing or empty"
+            elif cp.get("output_hash") and compute_file_hash(out_p) != cp["output_hash"]:
+                reason = "output SHA-256 mismatch (corrupt or modified intermediate file)"
+            elif out_p.suffix.lower() == ".json":
+                try:
+                    json.loads(out_p.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    reason = f"corrupt JSON artifact: {exc}"
+
+            if reason:
+                corrupted_stages.append({"stage_id": stage_id, "reason": reason})
+                if mark_corrupted_recoverable:
+                    self.save_checkpoint(
+                        job_id=job_id,
+                        stage_id=stage_id,
+                        agent_name=str(cp.get("agent_name") or "unknown"),
+                        status="RECOVERABLE",
+                        input_hash=str(cp.get("input_hash") or ""),
+                        output_artifact_path=out_raw,
+                        output_hash="",
+                        provider=str(cp.get("provider") or ""),
+                        model=str(cp.get("model") or ""),
+                        attempt_count=int(cp.get("attempt_count") or 1),
+                        start_time=str(cp.get("start_time") or ""),
+                        error_details=f"Integrity check flagged {stage_id}: {reason}",
+                        failover_events=cp.get("failover_events"),
+                    )
+            else:
+                valid_stages.append(stage_id)
+
+        return {
+            "job_id": job_id,
+            "integrity_ok": len(corrupted_stages) == 0,
+            "valid_stages": valid_stages,
+            "corrupted_stages": corrupted_stages,
+        }
+
+    def get_resume_plan(self, job_id: str) -> dict[str, Any]:
+        """Convert interrupted RUNNING stages to RECOVERABLE, verify artifacts, and pick resume point."""
+        recovered_running = self.recover_interrupted_running_stages(job_id)
+        integrity = self.verify_checkpoint_integrity(job_id, mark_corrupted_recoverable=True)
+        all_cps = self.list_job_checkpoints(job_id)
+        reusable = [cp["stage_id"] for cp in all_cps if cp.get("status") == "PASSED"]
+        next_stage = next((cp["stage_id"] for cp in all_cps if cp.get("status") != "PASSED"), None)
+        return {
+            "job_id": job_id,
+            "recovered_running_count": recovered_running,
+            "reusable_stages": reusable,
+            "corrupted_stages": integrity["corrupted_stages"],
+            "resume_from_stage": next_stage,
+        }

@@ -59,7 +59,15 @@ from agents import (
     TrendScout,
     VoiceDirector,
 )
+from core.agent_contract import classify_runtime_failure, validate_agent_output
+from core.approval_integrity import atomic_write_json
 from core.director import StudioDirector, _lock_manager_brief
+from core.production_state import (
+    DuplicateJobExecutionError,
+    JobExecutionLock,
+    resolve_state_for_stage,
+    write_job_state_snapshot,
+)
 from core.duration_policy import (
     DEFAULT_SPEECH_RATE,
     HARD_DURATION_LIMIT_SECONDS,
@@ -203,6 +211,7 @@ class ScreeningRoomPipeline:
             "job_id": job_id,
             "topic": topic,
             "status": "RUNNING",
+            "canonical_state": "CREATED",
             "current_stage": None,
             "script_source": self.script_source,
             "editorial_review_status": (
@@ -230,7 +239,7 @@ class ScreeningRoomPipeline:
         if not self.job_dir:
             return
         self.status["updated_at"] = _now()
-        write_json(self.job_dir / "status.json", self.status)
+        write_job_state_snapshot(self.job_dir, self.status)
 
     def _stage(self, key: str) -> dict[str, Any]:
         for stage in self.status["stages"]:
@@ -246,6 +255,7 @@ class ScreeningRoomPipeline:
         if state == "RUNNING":
             stage["started_at"] = _now()
             self.status["current_stage"] = key
+            self.status["canonical_state"] = resolve_state_for_stage(key)
         elif state in {"PASSED", "FAILED", "SKIPPED"}:
             stage["ended_at"] = _now()
             if stage["started_at"]:
@@ -487,6 +497,16 @@ class ScreeningRoomPipeline:
                     f"Handoff remains blocked at '{stage_key}' after one revision: "
                     + "; ".join(str(i) for i in report.get("issues", [])),
                     error_type="HandoffBlocked", report=report,
+                )
+
+        if not self.demo:
+            ok_contract, contract_msg = validate_agent_output(stage_key, output)
+            if not ok_contract:
+                raise ProductionError(
+                    stage_key,
+                    f"Agent contract validation failed at '{stage_key}': {contract_msg}",
+                    error_type="SchemaValidationError",
+                    report={"stage": stage_key, "status": "FAILED", "contract_error": contract_msg},
                 )
 
         report["provenance"] = self._agent_provenance(stage_key, agent_obj, history_before)
@@ -774,54 +794,20 @@ class ScreeningRoomPipeline:
         return data if isinstance(data, dict) else None
 
     def _acquire_job_lock(self) -> Path:
-        """Atomic per-job lockfile preventing accidental duplicate rendering.
-
-        If an existing lockfile belongs to a dead PID (e.g. after SIGKILL or
-        host crash), recover it safely; live PIDs or unreadable locks always
-        block with DuplicateJobError.
-        """
-        lock_path = self.job_dir / "job.lock"
-        import os as _os
-
-        def _is_stale_lock() -> bool:
-            try:
-                info = json.loads(lock_path.read_text(encoding="utf-8"))
-                pid = int(info.get("pid", 0))
-            except Exception:
-                return False
-            if pid <= 1:
-                return False
-            try:
-                _os.kill(pid, 0)
-                return False  # process is alive
-            except ProcessLookupError:
-                return True   # process does not exist -> crashed lock
-            except PermissionError:
-                return False  # process exists (owned by another user)
-
-        for _attempt in range(2):
-            try:
-                fd = _os.open(str(lock_path), _os.O_CREAT | _os.O_EXCL | _os.O_WRONLY)
-                with _os.fdopen(fd, "w", encoding="utf-8") as fh:
-                    fh.write(json.dumps({"pid": _os.getpid(), "locked_at": _now()}))
-                return lock_path
-            except FileExistsError:
-                if _attempt == 0 and _is_stale_lock():
-                    try:
-                        lock_path.unlink()
-                        continue
-                    except OSError:
-                        pass
-                raise ProductionError(
-                    "intake",
-                    f"Job is already locked/running: {lock_path}",
-                    error_type="DuplicateJobError",
-                )
-        raise ProductionError(
-            "intake",
-            f"Job is already locked/running: {lock_path}",
-            error_type="DuplicateJobError",
+        """Atomic per-job lockfile preventing accidental duplicate rendering across entrypoints."""
+        lock = JobExecutionLock(
+            self.job_dir,
+            self.job_dir.name,
+            entrypoint="ScreeningRoomPipeline",
         )
+        try:
+            return lock.acquire()
+        except DuplicateJobExecutionError as exc:
+            raise ProductionError(
+                "intake",
+                str(exc),
+                error_type="DuplicateJobError",
+            ) from exc
 
     # ------------------------------------------------------------------
     # Main run
@@ -1961,7 +1947,7 @@ class ScreeningRoomPipeline:
                     "finished_at": _now(),
                 }
                 report_path = self.job_dir / "production_report.json"
-                write_json(report_path, report)
+                atomic_write_json(report_path, report)
                 self._add_artifact("production_report", report_path)
                 self._write_provenance()
                 lufs_val = (tech_report.get("audio_engineering") or {}).get("integrated_lufs")
@@ -2133,7 +2119,7 @@ class ScreeningRoomPipeline:
                 )
 
             report["delivery_status"] = "VERIFIED_TECHNICAL_AND_CREATIVE"
-            write_json(report_path, report)
+            atomic_write_json(report_path, report)
             self._write_provenance()
             self._stage_state(
                 "qa_creative", "PASSED",
@@ -2144,6 +2130,7 @@ class ScreeningRoomPipeline:
             )
 
             self.status["status"] = "VERIFIED"
+            self.status["canonical_state"] = "HUMAN_REVIEW"
             self.status["outcome_class"] = "VERIFIED"
             self.status["current_stage"] = None
             self.status["error"] = None
@@ -2200,6 +2187,12 @@ class ScreeningRoomPipeline:
         if target in plan_keys:
             self._stage_state(target, "FAILED", message)
         self.status["status"] = "FAILED"
+        runtime_cls = classify_runtime_failure(error_type, message)
+        self.status["canonical_state"] = (
+            "BLOCKED"
+            if runtime_cls["failure_class"] == "PERMANENT_CONTENT_OR_EVIDENCE_FAILURE"
+            else "FAILED"
+        )
         self.status["outcome_class"] = (
             "QUALITY_REJECTED"
             if error_type in {"CREATIVE_QA_FAILED", "TECHNICAL_QA_FAILED", "QualityGate"}
