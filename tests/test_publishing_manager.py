@@ -143,7 +143,17 @@ class TestPublishingManager(unittest.TestCase):
         self.jdir = self.jobs_dir / self.job_id
         self.jdir.mkdir(parents=True, exist_ok=True)
         # Synthetic master MP4 bytes (preserved untouched!)
-        (self.jdir / "film.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"TERRAMIND_MASTER_VIDEO_DATA" * 64)
+        mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"TERRAMIND_MASTER_VIDEO_DATA" * 64
+        (self.jdir / "film.mp4").write_bytes(mp4_bytes)
+        mp4_sha = hashlib.sha256(mp4_bytes).hexdigest()
+        (self.jdir / "technical_qa.json").write_text(json.dumps({"status": "PASSED", "duration_seconds": 78.0}))
+        (self.jdir / "creative_qa.json").write_text(json.dumps({"status": "PASSED", "dimensions_passed": 8, "dimensions_total": 8}))
+        (self.jdir / "semantic_qa.json").write_text(json.dumps({"status": "PASSED", "blocking_defect_count": 0}))
+        (self.jdir / "03_fact_check.json").write_text(json.dumps({"verdict": "PASS_WITH_SOURCES", "evidence_gate_status": "PASSED_VERIFIED", "evidence_gate_passed": True}))
+        (self.jdir / "production_report.json").write_text(json.dumps({
+            "job_id": self.job_id, "technical_qa_status": "PASSED", "creative_qa_status": "PASSED",
+            "duration_seconds": 78.0, "film_sha256": mp4_sha,
+        }))
         (self.jdir / "episode.json").write_text(json.dumps({
             "topic": "Why Do Volcanoes Erupt?",
             "pillar": "science",
@@ -164,8 +174,24 @@ class TestPublishingManager(unittest.TestCase):
         self.tmp.cleanup()
 
     def _approve_job(self, reviewer: str = "Fuad"):
+        from core.approval_integrity import build_approval_entry, write_canonical_approvals
+
         self.db.record_approval(self.job_id, "creative_review", "APPROVED", reviewer, notes="Looks sharp")
-        self.db.record_approval(self.job_id, "publication", "APPROVED", reviewer, notes="Approved for distribution")
+        e1 = build_approval_entry(
+            job_id=self.job_id, gate="creative_review", decision="APPROVED", reviewer=reviewer,
+            notes="Looks sharp", job_dir=self.jdir, job_status="VERIFIED",
+            creative_report={"status": "PASSED", "dimensions_passed": 8, "dimensions_total": 8},
+        )
+        e2 = build_approval_entry(
+            job_id=self.job_id, gate="publication", decision="APPROVED", reviewer=reviewer,
+            notes="Approved for distribution", job_dir=self.jdir, job_status="VERIFIED",
+            creative_report={"status": "PASSED", "dimensions_passed": 8, "dimensions_total": 8},
+        )
+        self.db.record_approval(
+            self.job_id, "publication", "APPROVED", reviewer, notes="Approved for distribution",
+            evidence={"approval_id": e2["approval_id"], "film_sha256": e2["film_sha256"], "production_report_sha256": e2["production_report_sha256"]},
+        )
+        write_canonical_approvals(self.jdir, self.job_id, [e1, e2])
 
     def _connect_all_platforms(self):
         self.pm.store_connected_credentials("youtube_shorts", {"access_token": "yt_tok", "refresh_token": "yt_ref", "scopes": ["youtube.upload"]})

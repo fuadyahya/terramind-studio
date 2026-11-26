@@ -268,117 +268,62 @@ class PublishingManager:
     })
 
     def get_publication_approval(self, job_id: str) -> dict[str, Any] | None:
-        """Return latest human publication approval decision iff APPROVED (None otherwise)."""
+        """Return latest human publication approval decision iff APPROVED (None otherwise).
+
+        Enforces latest-decision-wins across BOTH `creative_review` and `publication`:
+        if a newer `creative_review` decision is REJECTED, publication is blocked.
+        """
+        from core.approval_integrity import get_latest_gate_decisions, is_valid_human_reviewer
+
         approvals = self.db.get_approvals(job_id)
-        pub_decisions = [a for a in approvals if a.get("gate") == "publication"]
-        if not pub_decisions:
+        latest = get_latest_gate_decisions(approvals)
+        cr_latest = latest.get("creative_review")
+        if cr_latest and str(cr_latest.get("decision") or "").upper() != "APPROVED":
             return None
-        latest = pub_decisions[-1]
-        if latest.get("decision") != "APPROVED":
+        pub_latest = latest.get("publication")
+        if not pub_latest or str(pub_latest.get("decision") or "").upper() != "APPROVED":
             return None
-        rev_name = str(latest.get("reviewer") or "").strip().lower()
-        if not rev_name or rev_name in self.FORBIDDEN_AUTOMATED_REVIEWERS:
+        if not is_valid_human_reviewer(pub_latest.get("reviewer")):
             return None
-        return latest
+        return pub_latest
 
     def require_human_publication_approval(self, job_id: str, reviewer: str | None = None) -> dict[str, Any]:
-        """Enforce latest human publication approval before any distribution action.
+        """Enforce latest human publication approval before any distribution action."""
+        from core.approval_integrity import is_valid_human_reviewer
 
-        Note on Reviewer Identity (Section 14): On single-operator localhost deployments,
-        the reviewer name is an operational audit identifier (rejecting blank and known
-        automated placeholder tokens), NOT cryptographic multi-user authentication.
-        """
         approval = self.get_publication_approval(job_id)
         if not approval:
             raise ApprovalRequiredError(
                 f"Episode '{job_id}' does not have an APPROVED human publication gate decision. "
                 "Automatic publishing is disabled; approve the episode in the Screening Room first."
             )
-        if reviewer is not None:
-            cleaned = str(reviewer).strip()
-            if not cleaned or cleaned.lower() in self.FORBIDDEN_AUTOMATED_REVIEWERS:
-                raise ApprovalRequiredError(
-                    "Explicit human reviewer confirmation name is required to dispatch publishing "
-                    "(automated/placeholder identities are rejected)."
-                )
+        if reviewer is not None and not is_valid_human_reviewer(reviewer):
+            raise ApprovalRequiredError(
+                "Explicit human reviewer confirmation name is required to dispatch publishing "
+                "(automated/placeholder identities are rejected)."
+            )
         return approval
 
-    def _verify_release_qc_and_fingerprint(self, job_id: str, job_dir: Path, master_mp4: Path) -> None:
-        """Verify QC gates, <=90s duration cap, DB/file approval agreement, and MP4 SHA-256."""
-        from core.duration_policy import MAX_VIDEO_DURATION_SECONDS, check_hard_duration_limit
+    def _verify_release_qc_and_fingerprint(
+        self,
+        job_id: str,
+        job_dir: Path,
+        master_mp4: Path,
+        reviewer: str | None = None,
+    ) -> dict[str, Any]:
+        """Fail-closed validation of canonical approval, QC reports, fact-check, <=90s cap, and MP4 SHA-256."""
+        from core.approval_integrity import ApprovalValidationError, validate_publication_eligibility
 
-        current_sha = hashlib.sha256(master_mp4.read_bytes()).hexdigest()
-
-        # 1. File-based approval consistency & output fingerprint binding (if approval.json exists)
-        appr_file = job_dir / "approval.json"
-        if appr_file.is_file():
-            try:
-                fappr = json.loads(appr_file.read_text(encoding="utf-8"))
-            except Exception as exc:
-                raise ApprovalRequiredError(f"Unreadable approval.json for '{job_id}': {exc}") from exc
-            if isinstance(fappr, dict):
-                f_status = str(fappr.get("decision") or fappr.get("status") or "").upper().strip()
-                if f_status and f_status not in ("APPROVED", "APPROVED_FOR_PUBLICATION"):
-                    raise ApprovalRequiredError(
-                        f"DB/file approval state conflict for '{job_id}': approval.json status is '{f_status}'. "
-                        "Re-approve in the Screening Room before dispatching."
-                    )
-                approved_sha = str(fappr.get("film_sha256") or "").strip().lower()
-                if approved_sha and approved_sha != current_sha:
-                    raise ApprovalRequiredError(
-                        f"Approval fingerprint mismatch for '{job_id}': film.mp4 changed after approval. "
-                        "Old publication approval cannot be reused for a new render."
-                    )
-
-        # 2. Technical Media QA gate & strict 90.00s hard duration ceiling (when technical_qa.json exists)
-        tech_file = job_dir / "technical_qa.json"
-        if tech_file.is_file():
-            try:
-                tech = json.loads(tech_file.read_text(encoding="utf-8"))
-            except Exception as exc:
-                raise PublishingError(f"Corrupted technical_qa.json for '{job_id}': {exc}") from exc
-            if isinstance(tech, dict):
-                t_status = str(tech.get("status") or "").upper().strip()
-                if t_status != "PASSED":
-                    raise ApprovalRequiredError(
-                        f"Publication blocked for '{job_id}': Technical Media QA status is '{t_status or 'UNKNOWN'}' "
-                        f"(failed checks: {tech.get('failed_checks')})."
-                    )
-                t_dur = tech.get("duration_seconds")
-                if t_dur is None:
-                    hchk = (tech.get("checks") or {}).get("hard_duration_limit_90s") or {}
-                    val = hchk.get("value")
-                    if isinstance(val, dict):
-                        t_dur = val.get("video_seconds")
-                if t_dur is not None:
-                    d_res = check_hard_duration_limit(t_dur, hard_limit_seconds=MAX_VIDEO_DURATION_SECONDS)
-                    if not d_res["passed"]:
-                        raise ApprovalRequiredError(
-                            f"Publication blocked for '{job_id}': {d_res['reason']}"
-                        )
-
-        # 3. Production report QC & MP4 integrity match (when production_report.json exists)
-        rep_file = job_dir / "production_report.json"
-        if rep_file.is_file():
-            try:
-                rep = json.loads(rep_file.read_text(encoding="utf-8"))
-            except Exception as exc:
-                raise PublishingError(f"Corrupted production_report.json for '{job_id}': {exc}") from exc
-            if isinstance(rep, dict):
-                if str(rep.get("technical_qa_status") or "").upper() == "FAILED":
-                    raise ApprovalRequiredError(f"Publication blocked for '{job_id}': production_report technical_qa_status=FAILED.")
-                if str(rep.get("creative_qa_status") or "").upper() == "FAILED":
-                    raise ApprovalRequiredError(f"Publication blocked for '{job_id}': production_report creative_qa_status=FAILED.")
-                r_dur = rep.get("duration_seconds")
-                if r_dur is not None:
-                    d_res = check_hard_duration_limit(r_dur, hard_limit_seconds=MAX_VIDEO_DURATION_SECONDS)
-                    if not d_res["passed"]:
-                        raise ApprovalRequiredError(f"Publication blocked for '{job_id}': {d_res['reason']}")
-                rep_sha = str(rep.get("film_sha256") or "").strip().lower()
-                if rep_sha and rep_sha != current_sha:
-                    raise ApprovalRequiredError(
-                        f"Publication blocked for '{job_id}': film.mp4 SHA-256 does not match verified production_report.json."
-                    )
+        try:
+            return validate_publication_eligibility(
+                job_id=job_id,
+                job_dir=job_dir,
+                master_mp4=master_mp4,
+                db_approvals=self.db.get_approvals(job_id),
+                reviewer=reviewer,
+            )
+        except ApprovalValidationError as exc:
+            raise ApprovalRequiredError(str(exc)) from exc
 
     # ------------------------------------------------------------------
     # Prepare Episode Publishing Workspace (Read-Only Preview + Validation)
@@ -512,84 +457,82 @@ class PublishingManager:
                     merged_opts.update(ov["platform_options"])
                     meta["platform_options"] = merged_opts
 
-            # Idempotency & duplicate-dispatch protection (prevents double-click duplicates
-            # even when the caller omits request_idempotency_token)
-            if not request_idempotency_token:
-                prior_jobs = self.db.list_publication_jobs(job_id=job_id, platform=plat, limit=10)
-                active_dup = next(
-                    (
-                        pj for pj in prior_jobs
-                        if (mode_u == "NOW" and pj.get("status") in ("UPLOADING", "PUBLISHED"))
-                        or (
-                            mode_u == "SCHEDULED"
-                            and pj.get("status") == "SCHEDULED"
-                            and pj.get("scheduled_for_utc") == sched_utc
-                        )
-                    ),
-                    None,
-                )
-                if active_dup is not None:
-                    results[plat] = active_dup
+            # Idempotency & duplicate-dispatch protection (thread-safe across concurrent requests)
+            with self._lock:
+                if not request_idempotency_token:
+                    prior_jobs = self.db.list_publication_jobs(job_id=job_id, platform=plat, limit=10)
+                    active_dup = next(
+                        (
+                            pj for pj in prior_jobs
+                            if (mode_u == "NOW" and pj.get("status") in ("AWAITING_REVIEW", "UPLOADING", "PUBLISHED"))
+                            or (
+                                mode_u == "SCHEDULED"
+                                and pj.get("status") == "SCHEDULED"
+                                and pj.get("scheduled_for_utc") == sched_utc
+                            )
+                        ),
+                        None,
+                    )
+                    if active_dup is not None:
+                        results[plat] = active_dup
+                        continue
+                    bucket = int(datetime.now(timezone.utc).timestamp() // 5)
+                    payload_fp = hashlib.sha256(
+                        json.dumps(
+                            {
+                                "visibility": meta.get("visibility"),
+                                "platform_options": meta.get("platform_options"),
+                                "cost_ack": plat in cost_ack_set,
+                            },
+                            sort_keys=True,
+                            default=str,
+                        ).encode("utf-8")
+                    ).hexdigest()[:12]
+                    token_basis = f"{mode_u}:{sched_utc or 'now'}:{payload_fp}:b{bucket}"
+                else:
+                    token_basis = str(request_idempotency_token)
+                idem_key = hashlib.sha256(f"{job_id}:{plat}:{token_basis}".encode("utf-8")).hexdigest()[:32]
+                existing_idem = self.db.get_publication_job_by_idempotency(idem_key)
+                if existing_idem:
+                    results[plat] = existing_idem
                     continue
-                # 5-second deterministic bucket + payload fingerprint prevents rapid
-                # double-click duplicate creation without blocking distinct retries/modes.
-                bucket = int(datetime.now(timezone.utc).timestamp() // 5)
-                payload_fp = hashlib.sha256(
-                    json.dumps(
-                        {
-                            "visibility": meta.get("visibility"),
-                            "platform_options": meta.get("platform_options"),
-                            "cost_ack": plat in cost_ack_set,
-                        },
-                        sort_keys=True,
-                        default=str,
-                    ).encode("utf-8")
-                ).hexdigest()[:12]
-                token_basis = f"{mode_u}:{sched_utc or 'now'}:{payload_fp}:b{bucket}"
-            else:
-                token_basis = str(request_idempotency_token)
-            idem_key = hashlib.sha256(f"{job_id}:{plat}:{token_basis}".encode("utf-8")).hexdigest()[:32]
-            existing_idem = self.db.get_publication_job_by_idempotency(idem_key)
-            if existing_idem:
-                results[plat] = existing_idem
-                continue
 
-            export_path, export_profile = prepare_export_for_platform(plat, master_mp4)
-            pub_job_id = f"pub_{plat[:3]}_{secrets.token_hex(6)}"
-            cost_ack = (plat in cost_ack_set) or bool((meta.get("platform_options") or {}).get("cost_acknowledged"))
+                export_path, export_profile = prepare_export_for_platform(plat, master_mp4)
+                pub_job_id = f"pub_{plat[:3]}_{secrets.token_hex(6)}"
+                cost_ack = (plat in cost_ack_set) or bool((meta.get("platform_options") or {}).get("cost_acknowledged"))
 
-            initial_status = "SCHEDULED" if mode_u == "SCHEDULED" else (
-                "REQUIRES_MANUAL_ACTION" if mode_u == "MANUAL" else "AWAITING_REVIEW"
-            )
-            manual_instr = (
-                self.connectors[plat].build_manual_fallback(export_path, meta, "Prepared for manual publishing by user.")
-                if mode_u == "MANUAL" else {}
-            )
+                initial_status = "SCHEDULED" if mode_u == "SCHEDULED" else (
+                    "REQUIRES_MANUAL_ACTION" if mode_u == "MANUAL" else "AWAITING_REVIEW"
+                )
+                manual_instr = (
+                    self.connectors[plat].build_manual_fallback(export_path, meta, "Prepared for manual publishing by user.")
+                    if mode_u == "MANUAL" else {}
+                )
 
-            rec = self.db.create_publication_job({
-                "pub_job_id": pub_job_id,
-                "job_id": job_id,
-                "episode_id": ep.get("episode_id"),
-                "platform": plat,
-                "idempotency_key": idem_key,
-                "status": initial_status,
-                "mode": mode_u,
-                "human_approved_by": reviewer_clean,
-                "approval_id": approval.get("id"),
-                "scheduled_for_utc": sched_utc,
-                "scheduled_for_local": sched_local,
-                "local_timezone": tz_lbl,
-                "title": meta.get("title"),
-                "caption": meta.get("caption"),
-                "description": meta.get("description"),
-                "hashtags": meta.get("hashtags") or [],
-                "visibility": meta.get("visibility") or "",
-                "platform_options": meta.get("platform_options") or {},
-                "export_file_path": str(export_path),
-                "export_profile": export_profile,
-                "manual_instructions": manual_instr,
-                "cost_acknowledged": cost_ack,
-            })
+                rec = self.db.create_publication_job({
+                    "pub_job_id": pub_job_id,
+                    "job_id": job_id,
+                    "episode_id": ep.get("episode_id"),
+                    "platform": plat,
+                    "idempotency_key": idem_key,
+                    "status": initial_status,
+                    "mode": mode_u,
+                    "human_approved_by": reviewer_clean,
+                    "approval_id": approval.get("id"),
+                    "scheduled_for_utc": sched_utc,
+                    "scheduled_for_local": sched_local,
+                    "local_timezone": tz_lbl,
+                    "title": meta.get("title"),
+                    "caption": meta.get("caption"),
+                    "description": meta.get("description"),
+                    "hashtags": meta.get("hashtags") or [],
+                    "visibility": meta.get("visibility") or "",
+                    "platform_options": meta.get("platform_options") or {},
+                    "export_file_path": str(export_path),
+                    "export_profile": export_profile,
+                    "manual_instructions": manual_instr,
+                    "cost_acknowledged": cost_ack,
+                })
 
             if mode_u == "NOW":
                 rec = self.execute_publication_job(pub_job_id)

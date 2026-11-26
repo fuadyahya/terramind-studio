@@ -471,7 +471,23 @@ def test_publishing_manager_rejects_automated_reviewers_and_prevents_double_clic
         job_id = "20261124T000000Z_mirage-audit"
         jdir = jobs_dir / job_id
         jdir.mkdir(parents=True)
-        (jdir / "film.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"TERRAMIND_DATA" * 64)
+        import hashlib
+        mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"TERRAMIND_DATA" * 64
+        (jdir / "film.mp4").write_bytes(mp4_bytes)
+        mp4_sha = hashlib.sha256(mp4_bytes).hexdigest()
+        (jdir / "technical_qa.json").write_text(json.dumps({"status": "PASSED", "duration_seconds": 80.0}))
+        (jdir / "creative_qa.json").write_text(json.dumps({"status": "PASSED", "dimensions_passed": 8, "dimensions_total": 8}))
+        (jdir / "semantic_qa.json").write_text(json.dumps({"status": "PASSED", "blocking_defect_count": 0}))
+        (jdir / "03_fact_check.json").write_text(json.dumps({"verdict": "PASS_WITH_SOURCES", "evidence_gate_status": "PASSED_VERIFIED", "evidence_gate_passed": True}))
+        (jdir / "production_report.json").write_text(json.dumps({
+            "job_id": job_id, "technical_qa_status": "PASSED", "creative_qa_status": "PASSED",
+            "duration_seconds": 80.0, "film_sha256": mp4_sha,
+        }))
+        (jdir / "approvals.json").write_text(json.dumps({
+            "schema_version": 2,
+            "job_id": job_id,
+            "approvals": [{"approval_id": "appr_test_01", "job_id": job_id, "gate": "publication", "decision": "APPROVED", "reviewer": "Fuad", "film_sha256": mp4_sha}],
+        }))
         (jdir / "episode.json").write_text(json.dumps({"topic": "Desert Mirages", "pillar": "science"}))
         (jdir / "04_script.json").write_text(json.dumps({"title": "Desert Mirages"}))
         (jdir / "02_research.json").write_text(json.dumps({}))
@@ -526,13 +542,24 @@ def test_publishing_manager_blocks_failed_qc_over_90s_and_fingerprint_mismatch()
         job_id = "20261124T000500Z_sec14-guard"
         jdir = jobs_dir / job_id
         jdir.mkdir(parents=True)
+        import hashlib
         mp4 = jdir / "film.mp4"
-        mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"ORIGINAL_APPROVED_VIDEO" * 64)
+        mp4_bytes = b"\x00\x00\x00\x18ftypmp42" + b"ORIGINAL_APPROVED_VIDEO" * 64
+        mp4.write_bytes(mp4_bytes)
+        mp4_sha = hashlib.sha256(mp4_bytes).hexdigest()
+        (jdir / "creative_qa.json").write_text(json.dumps({"status": "PASSED", "dimensions_passed": 8, "dimensions_total": 8}))
+        (jdir / "semantic_qa.json").write_text(json.dumps({"status": "PASSED", "blocking_defect_count": 0}))
+        (jdir / "03_fact_check.json").write_text(json.dumps({"verdict": "PASS_WITH_SOURCES", "evidence_gate_status": "PASSED_VERIFIED", "evidence_gate_passed": True}))
+        (jdir / "production_report.json").write_text(json.dumps({
+            "job_id": job_id, "technical_qa_status": "PASSED", "creative_qa_status": "PASSED",
+            "duration_seconds": 82.0, "film_sha256": mp4_sha,
+        }))
         (jdir / "episode.json").write_text(json.dumps({"topic": "Lightning", "pillar": "science"}))
         (jdir / "04_script.json").write_text(json.dumps({"title": "Lightning"}))
         (jdir / "02_research.json").write_text(json.dumps({}))
         db.start_job(job_id=job_id, topic="Lightning", pillar="science", run_mode="live", job_directory=str(jdir))
         db.record_approval(job_id=job_id, gate="publication", decision="APPROVED", reviewer="Fuad")
+        (jdir / "approval.json").write_text(json.dumps({"decision": "APPROVED", "film_sha256": mp4_sha}))
 
         pm = PublishingManager(db=db, jobs_dir=jobs_dir, vault=vault, http_client=_mock_publish_router)
         pm.store_connected_credentials(

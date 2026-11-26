@@ -237,27 +237,15 @@ def _read_status(folder: Path):
 
 
 def _read_approvals(folder: Path) -> list[dict]:
-    """Persistent, append-only approval history for one job."""
-    data = _read_json(folder / "approvals.json")
-    if isinstance(data, dict) and isinstance(data.get("approvals"), list):
-        return [entry for entry in data["approvals"] if isinstance(entry, dict)]
-    if isinstance(data, list):
-        return [entry for entry in data if isinstance(entry, dict)]
-    return []
+    """Persistent, append-only approval history for one job (canonical schema)."""
+    from core.approval_integrity import read_canonical_approvals
+    _job_id, entries = read_canonical_approvals(folder, strict=False)
+    return entries
 
 
 def _write_approvals(folder: Path, approvals: list[dict]) -> None:
-    (folder / "approvals.json").write_text(
-        json.dumps({
-            "job_id": folder.name,
-            "gates": list(APPROVAL_GATES),
-            "note": ("Append-only human approval history. Publishing itself is "
-                     "out of scope; a publication row records the decision only."),
-            "updated_at": _now(),
-            "approvals": approvals,
-        }, indent=2),
-        encoding="utf-8",
-    )
+    from core.approval_integrity import write_canonical_approvals
+    write_canonical_approvals(folder, folder.name, approvals)
 
 
 # One approval-state vocabulary for the API, the review panel and the SQLite
@@ -732,7 +720,10 @@ def providers():
             os.environ.get("OLLAMA_MODEL", "").strip()
             or (llm.get("ollama", {}) or {}).get("model", "qwen2.5:3b")
         ),
-        "pocket_tts_installed": bool(shutil.which("pocket-tts")),
+        "pocket_tts_installed": bool(
+            shutil.which("pocket-tts")
+            or (Path(sys.executable).resolve().parent / "pocket-tts").is_file()
+        ),
         "ffmpeg_installed": bool(shutil.which("ffmpeg")),
         "ffprobe_installed": bool(shutil.which("ffprobe")),
         "stage_plan": [{"key": key, "label": label} for key, label in STAGE_PLAN],
@@ -1563,13 +1554,19 @@ def record_approval(job_id):
     reviewer = str(payload.get("reviewer") or "").strip()
     notes = str(payload.get("notes") or "").strip()
 
+    from core.approval_integrity import (
+        build_approval_entry,
+        get_latest_gate_decisions,
+        is_valid_human_reviewer,
+    )
+
     if gate not in APPROVAL_GATES:
         return jsonify(error=f"Unknown gate '{gate}'.",
                        gates=list(APPROVAL_GATES)), 400
     if decision not in ("APPROVED", "REJECTED"):
         return jsonify(error="decision must be APPROVED or REJECTED."), 400
-    if not reviewer:
-        return jsonify(error="A reviewer name is required for an audit trail."), 400
+    if not is_valid_human_reviewer(reviewer):
+        return jsonify(error="A valid human reviewer name is required for an audit trail (automated/placeholder identities are rejected)."), 400
     if decision == "REJECTED" and not notes:
         return jsonify(error="Rejecting requires notes so the failure is actionable."), 400
 
@@ -1577,9 +1574,10 @@ def record_approval(job_id):
     creative_status = str(creative.get("status") or "NOT_RUN")
     job_status = str(data.get("status") or "UNKNOWN")
     approvals = _read_approvals(folder)
-    creative_approved = any(
-        entry.get("gate") == "creative_review" and entry.get("decision") == "APPROVED"
-        for entry in approvals
+    # Defect B fix: strict latest-decision-wins policy (newer REJECTED overrides earlier APPROVED)
+    latest_gates = get_latest_gate_decisions(approvals)
+    creative_approved = (
+        latest_gates.get("creative_review", {}).get("decision") == "APPROVED"
     )
 
     blockers = []
@@ -1596,7 +1594,29 @@ def record_approval(job_id):
             if creative_status != "PASSED":
                 blockers.append(f"Creative QA status is {creative_status}, not PASSED.")
             if not creative_approved:
-                blockers.append("The creative_review gate has not been approved yet.")
+                if latest_gates.get("creative_review", {}).get("decision") == "REJECTED":
+                    blockers.append("The latest creative_review decision is REJECTED.")
+                else:
+                    blockers.append("The creative_review gate has not been approved yet.")
+            tech_rep = _read_json(folder / "technical_qa.json")
+            if isinstance(tech_rep, dict) and str(tech_rep.get("status") or "").upper() != "PASSED":
+                blockers.append(f"Technical Media QA status is {tech_rep.get('status') or 'UNKNOWN'}, not PASSED.")
+            sem_rep = _read_json(folder / "semantic_qa.json")
+            if isinstance(sem_rep, dict) and (
+                str(sem_rep.get("status") or "").upper() in {"FAILED", "BLOCKED", "ERROR"}
+                or int(sem_rep.get("blocking_defect_count") or 0) > 0
+            ):
+                blockers.append("Semantic QA has unresolved blocking defects.")
+            fc_rep = _read_json(folder / "03_fact_check.json")
+            if isinstance(fc_rep, dict):
+                fc_v = str(fc_rep.get("verdict") or "").upper()
+                fc_g = str(fc_rep.get("evidence_gate_status") or "").upper()
+                if (
+                    fc_v in {"FAILED", "NEEDS_REVISION", "FACT_CHECK_FAILED", "CONTRADICTED_BLOCKED", "INSUFFICIENT_EVIDENCE"}
+                    or fc_g in {"INSUFFICIENT_EVIDENCE", "CONTRADICTED_BLOCKED", "BLOCKED_EVIDENCE", "CLAIM_EXTRACTION_FAILED"}
+                    or fc_rep.get("evidence_gate_passed") is False
+                ):
+                    blockers.append(f"Fact-check/evidence gate blocked ({fc_v or fc_g}).")
     if blockers:
         return jsonify(
             error="Approval refused: the quality gate is not satisfied.",
@@ -1605,26 +1625,30 @@ def record_approval(job_id):
             auto_publish_allowed=False,
         ), 409
 
-    entry = {
-        "gate": gate,
-        "decision": decision,
-        "reviewer": reviewer,
-        "notes": notes or None,
-        "job_status": job_status,
-        "creative_qa_status": creative_status,
-        "dimensions_passed": creative.get("dimensions_passed"),
-        "dimensions_total": creative.get("dimensions_total"),
-        "mandatory_failures": creative.get("mandatory_failures") or [],
-        "film_sha256": (_read_json(folder / "production_report.json") or {}).get("film_sha256"),
-        "decided_at": _now(),
-    }
+    rep_json = _read_json(folder / "production_report.json") or {}
+    entry = build_approval_entry(
+        job_id=job_id,
+        gate=gate,
+        decision=decision,
+        reviewer=reviewer,
+        notes=notes or None,
+        job_dir=folder,
+        job_status=job_status,
+        creative_report=creative,
+        reported_film_sha256=rep_json.get("film_sha256"),
+    )
     approvals.append(entry)                 # append-only: history is preserved
     _write_approvals(folder, approvals)
     _db_call("record_approval", job_id, gate, decision, reviewer, notes or None,
-             {"creative_qa_status": creative_status,
+             {"approval_id": entry["approval_id"],
+              "creative_qa_status": creative_status,
               "dimensions_passed": creative.get("dimensions_passed"),
               "job_status": job_status,
-              "mandatory_failures": creative.get("mandatory_failures") or []})
+              "mandatory_failures": creative.get("mandatory_failures") or [],
+              "film_sha256": entry.get("film_sha256"),
+              "actual_film_sha256": entry.get("actual_film_sha256"),
+              "production_report_sha256": entry.get("production_report_sha256"),
+              "expires_at": entry.get("expires_at")})
 
     state = _approval_state(folder, data)
     return jsonify({
