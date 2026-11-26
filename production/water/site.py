@@ -439,6 +439,107 @@ def _provenance_limitations(status_data: dict, research: dict | None,
     return limits
 
 
+JOB_LIFECYCLE_STATES: tuple[str, ...] = (
+    "QUEUED",
+    "RESEARCHING",
+    "RESEARCH_COMPLETED",
+    "CLAIM_EXTRACTION",
+    "FACT_CHECKING",
+    "FACT_CHECK_FAILED",
+    "SCRIPTING",
+    "STORYBOARDING",
+    "RENDERING",
+    "QA",
+    "HUMAN_REVIEW",
+    "APPROVED",
+    "REJECTED",
+)
+
+
+def _derive_lifecycle_and_diagnostics(
+    folder: Path,
+    status_data: dict,
+    states: dict[str, str],
+    error: dict,
+    approval: dict,
+) -> tuple[str, dict | None]:
+    """Derive canonical 13-state job lifecycle and structured error diagnostics."""
+    job_status = str(status_data.get("status") or "UNKNOWN").upper()
+    cur_stage = str(status_data.get("current_stage") or "").lower()
+    err_stage = str(error.get("stage") or "").lower()
+
+    if approval.get("publication_approved"):
+        lifecycle = "APPROVED"
+    elif str(approval.get("approval_status") or "").upper() == "REJECTED":
+        lifecycle = "REJECTED"
+    elif job_status == "VERIFIED":
+        lifecycle = "HUMAN_REVIEW"
+    elif job_status == "FAILED" and err_stage == "fact_check":
+        lifecycle = "FACT_CHECK_FAILED"
+    elif job_status == "FAILED" and err_stage in ("qa", "qa_creative"):
+        lifecycle = "REJECTED"
+    elif job_status == "QUEUED":
+        lifecycle = "QUEUED"
+    elif cur_stage == "research":
+        lifecycle = "RESEARCHING"
+    elif cur_stage == "claim_extraction":
+        lifecycle = "CLAIM_EXTRACTION"
+    elif cur_stage == "fact_check":
+        lifecycle = "FACT_CHECKING"
+    elif cur_stage == "script":
+        lifecycle = "SCRIPTING"
+    elif cur_stage == "storyboard":
+        lifecycle = "STORYBOARDING"
+    elif cur_stage in ("render", "takes", "episode"):
+        lifecycle = "RENDERING"
+    elif cur_stage in ("qa", "qa_creative"):
+        lifecycle = "QA"
+    elif states.get("research") == "PASSED" and states.get("fact_check") == "PENDING":
+        lifecycle = "RESEARCH_COMPLETED"
+    elif job_status == "FAILED":
+        lifecycle = "REJECTED"
+    else:
+        lifecycle = "QUEUED"
+
+    diagnostics: dict | None = None
+    if job_status == "FAILED" or error:
+        research = _read_json(folder / "02_research.json") or {}
+        fact_check = _read_json(folder / "03_fact_check.json") or {}
+        recovery = _read_json(folder / "evidence_recovery.json") or {}
+        ver_reports = research.get("source_verification_reports") or []
+        valid_sources = sum(
+            1 for r in ver_reports
+            if isinstance(r, dict) and ((r.get("identity_verification") or {}).get("status") == "IDENTITY_VERIFIED")
+        )
+        rejected_sources = sum(
+            1 for r in ver_reports
+            if isinstance(r, dict) and ((r.get("identity_verification") or {}).get("status") in ("IDENTITY_MISMATCH", "IDENTITY_UNVERIFIED"))
+        )
+        claim_count = int(fact_check.get("claim_count") or len(research.get("key_claims") or []))
+        rec_attempts = len(recovery.get("attempts") or [])
+        affected = "03_fact_check.json" if err_stage == "fact_check" else (
+            "02_research.json" if err_stage == "research" else (
+                "creative_qa.json" if err_stage == "qa_creative" else "status.json"
+            )
+        )
+        next_action = (
+            "Supply verified abstracts/claims or refine research query terms and resume from fact_check."
+            if err_stage == "fact_check"
+            else f"Inspect {affected} and resume job after resolving root cause."
+        )
+        diagnostics = {
+            "stage": err_stage or (cur_stage or "unknown"),
+            "root_cause": str(error.get("message") or error.get("type") or "Stage execution failed"),
+            "affected_artifact": affected,
+            "claim_count": claim_count,
+            "valid_source_count": valid_sources,
+            "rejected_source_count": rejected_sources,
+            "recovery_attempts": rec_attempts,
+            "next_recommended_action": next_action,
+        }
+    return lifecycle, diagnostics
+
+
 def _job_summary(folder: Path, status_data: dict) -> dict:
     """One row of the episode list: real state only, no invented progress."""
     stages = [s for s in (status_data.get("stages") or []) if isinstance(s, dict)]
@@ -458,29 +559,50 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
             outcome_class = "QUALITY_REJECTED"
         else:
             outcome_class = job_status
+
+    # Explicit NOT_RUN when pipeline halted before QA stages (never ambiguous PENDING/?)
+    raw_tech_qa = states.get("qa", "PENDING")
+    raw_crea_qa = states.get("qa_creative", "PENDING")
+    if job_status == "FAILED":
+        if raw_tech_qa == "PENDING":
+            raw_tech_qa = "NOT_RUN"
+        if raw_crea_qa == "PENDING":
+            raw_crea_qa = "NOT_RUN"
+
+    film_exists = (folder / "film.mp4").is_file()
+    film_sha = str(report.get("film_sha256") or "") if film_exists else ""
+    approval_info = _approval_state(folder, status_data)
+    lifecycle_state, diagnostics = _derive_lifecycle_and_diagnostics(
+        folder, status_data, states, error, approval_info
+    )
+
     summary = {
         "job_id": status_data.get("job_id") or folder.name,
         "topic": status_data.get("topic") or "",
         "pillar": report.get("pillar") or (status_data.get("pillar") or ""),
         "status": job_status,
+        "lifecycle_state": lifecycle_state,
         "outcome_class": outcome_class,
         "script_source": report.get("script_source") or status_data.get("script_source") or ((status_data.get("mode") or {}).get("script_source")) or "ai",
         "editorial_review_status": report.get("editorial_review_status") or status_data.get("editorial_review_status") or "completed",
         "current_stage": status_data.get("current_stage"),
+        "stopped_at_stage": error.get("stage") or (failed[0] if failed else None),
         "stages_passed": passed,
         "stages_total": len(STAGE_PLAN),
         "stages_failed": failed,
-        "technical_qa": states.get("qa", "PENDING"),
-        "creative_qa": states.get("qa_creative", "PENDING"),
+        "technical_qa": raw_tech_qa,
+        "creative_qa": raw_crea_qa,
         "created_at": status_data.get("created_at"),
         "updated_at": status_data.get("updated_at"),
         "mode": status_data.get("mode") or {},
-        "film_preview": (folder / "film.mp4").is_file(),
+        "film_preview": film_exists,
+        "film_sha256": film_sha,
         "duration_seconds": report.get("duration_seconds"),
         "delivery_status": report.get("delivery_status"),
         "error_type": error.get("type"),
         "error_stage": error.get("stage"),
         "error_message": error.get("message"),
+        "diagnostics": diagnostics,
         "artifacts": sorted((status_data.get("artifacts") or {}).keys()),
         "resumable": job_status == "FAILED" and not (folder / "job.lock").exists(),
     }
@@ -488,12 +610,14 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
     summary["production_mode"] = record["production_mode"]
     summary["is_real_production"] = record["is_real_production"]
     summary.update({
-        key: value for key, value in _approval_state(folder, status_data).items()
+        key: value for key, value in approval_info.items()
         if key in ("creative_qa_status", "creative_dimensions_passed",
                    "creative_dimensions_total", "creative_mandatory_failures",
                    "approval_status", "creative_review_approved",
                    "publication_approved", "history_count")
     })
+    if raw_crea_qa == "NOT_RUN" and not summary.get("creative_qa_status"):
+        summary["creative_qa_status"] = "NOT_RUN"
     return summary
 
 

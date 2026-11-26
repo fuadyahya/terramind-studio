@@ -962,15 +962,16 @@ async function loadHistory(){
       <div>
         <a href="#" class="ep-title" data-job="${esc(j.job_id)}">${esc(j.topic||j.job_id)}</a>
         <div class="ep-meta">
-          <span class="chip ${j.outcome_class||j.status}">${esc(j.outcome_class||j.status)}</span>
+          <span class="chip ${j.lifecycle_state||j.outcome_class||j.status}">${esc(j.lifecycle_state||j.outcome_class||j.status)}</span>
           ${j.script_source==='manual'?'<span class="chip MANUAL">MANUAL SCRIPT</span>':''}
           ${j.production_mode?`<span class="chip ${esc(j.production_mode)}">${esc(j.production_mode)}</span>`:''}
-          <span class="chip ${esc(j.approval_status)}">${esc(j.approval_status||'?')}</span>
+          <span class="chip ${esc(j.approval_status||'NOT_RUN')}">${esc(j.approval_status||'NOT_RUN')}</span>
         </div>
-        <div class="detail" style="margin-top:6px">${esc(j.job_id)} · llm ${esc(j.mode?.llm||'?')} · voice ${esc(j.mode?.tts||'?')} · stages ${j.stages_passed}/${j.stages_total}</div>
-        <div class="detail">technical ${esc(j.technical_qa)} · creative ${esc(j.creative_qa_status||j.creative_qa)}
+        <div class="detail" style="margin-top:6px">${esc(j.job_id)} · llm ${esc(j.mode?.llm||'unrecorded')} · voice ${esc(j.mode?.tts||'unrecorded')} · stages ${j.stages_passed}/${j.stages_total}${j.stopped_at_stage?` · stopped: ${esc(j.stopped_at_stage)}`:''}</div>
+        <div class="detail">technical ${esc(j.technical_qa||'NOT_RUN')} · creative ${esc(j.creative_qa_status||j.creative_qa||'NOT_RUN')}
           ${j.creative_dimensions_passed!=null?`(${j.creative_dimensions_passed}/${j.creative_dimensions_total||8})`:''}
           ${(j.creative_mandatory_failures||[]).length?` · failed: ${esc(j.creative_mandatory_failures.join(', '))}`:''}</div>
+        ${j.diagnostics?`<div class="detail" style="color:var(--red);margin-top:4px">Diagnostic [${esc(j.diagnostics.stage)}]: claims=${j.diagnostics.claim_count}, valid_src=${j.diagnostics.valid_source_count}, rejected_src=${j.diagnostics.rejected_source_count}, recovery=${j.diagnostics.recovery_attempts} · ${esc(j.diagnostics.next_recommended_action)}</div>`:''}
       </div>
       <span class="muted" style="white-space:nowrap">${j.film_preview?'🎞 film':''}</span>
     </div>`).join('');
