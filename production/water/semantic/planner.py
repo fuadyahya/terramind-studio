@@ -129,6 +129,22 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
         )
         labels.append(SceneLabel(text="LATERAL SEISMIC OSCILLATION", position=(0.5, 0.75), accent=True))
         cam_move = "pan_left"
+    elif "acoustic_wave" in ent_types:
+        objs.append(
+            SceneObject(
+                id="acoustic_interference_wave",
+                primitive="wave_front",
+                object_type="acoustic_wave",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.50),
+                scale=1.05,
+                motion_class="moving",
+                animation=AnimationSpec(type="wave_propagation", amplitude=1.4, frequency=1.6),
+            )
+        )
+        labels.append(SceneLabel(text="ANTI-PHASE WAVE CANCELLATION", position=(0.5, 0.74), accent=True))
+        cam_move = "tracking"
     elif "celestial_planet" in ent_types or "satellite" in ent_types or domain == "space":
         objs.append(
             SceneObject(
@@ -520,14 +536,52 @@ def plan_episode_scene_graphs(
     episode: dict[str, Any],
     shots: list[dict[str, Any]] | None = None,
     registry: SemanticAssetRegistry | None = None,
+    *,
+    job_id: str | None = None,
+    asset_db_path: str | None = None,
 ) -> tuple[EpisodeSemanticPlan, list[SceneGraph]]:
-    """Run full narrative semantic analysis + multi-stage scene graph planning for an episode."""
+    """Run full narrative semantic analysis + multi-stage scene graph planning for an episode.
+
+    Integrates live Asset Intelligence (`SceneVisualSpec`, `score_visual_relevance`,
+    `evaluate_scene_narration_alignment`, and SQLite reuse tracking) into every planned segment.
+    """
+    from core.asset_intelligence import (
+        ASSET_TYPE_RECURRING_CHARACTER,
+        ASSET_TYPE_REUSABLE_VISUAL,
+        AssetIntelligenceLibrary,
+        AssetRecord,
+        SceneVisualSpec,
+        evaluate_scene_narration_alignment,
+    )
+
     plan = analyze_episode_semantics(episode, shots=shots)
     reg = registry or get_default_registry()
     scene_graphs: list[SceneGraph] = []
     prev_asset: str | None = None
     total = max(1, len(plan.segments))
     world_id = f"world_{plan.inferred_domain}"
+
+    # Live Asset Intelligence Library (persists asset decisions & reuse counts in SQLite)
+    ai_lib = AssetIntelligenceLibrary(db_path=asset_db_path)
+    resolved_job_id = str(job_id or episode.get("job_id") or episode.get("topic") or "episode_live")[:80]
+    topic_str = str(episode.get("topic") or plan.topic or "")
+    # Ensure recurring TerraMind presenter ("Aria") is registered as RECURRING_CHARACTER
+    ai_lib.register_asset(AssetRecord(
+        asset_id="char_aria_presenter",
+        asset_type=ASSET_TYPE_RECURRING_CHARACTER,
+        title="Aria TerraMind Presenter",
+        description="Consistent original TerraMind science guide presenter.",
+        semantic_tags=["presenter", "guide", "character", "aria"],
+        scientific_domain="universal",
+        related_topics=["all"],
+        related_claims=[],
+        visual_subject="science_guide",
+        creation_job_id="terramind_core",
+        source_episode="TerraMind Studio Core",
+    ))
+    episode_ai_records: list[dict[str, Any]] = []
+    episode_used_ids: set[str] = set()
+    prev_subject = ""
 
     prev_comp: str | None = None
     comp_counts: dict[str, int] = {}
@@ -558,6 +612,38 @@ def plan_episode_scene_graphs(
         sg.editorial_headline = headline
         is_scene_one = (idx == 0) or (seg.segment_id.startswith("S01_") and seg.start_time < 4.5)
         sg.layout_ownership = "opening_title" if is_scene_one else "scene_editorial"
+
+        # Live Narrative-to-Visual Spec & Asset Intelligence selection (Part 2)
+        vis_spec = SceneVisualSpec(
+            scene_id=seg.segment_id,
+            narration_segment=seg.narration,
+            factual_concept=seg.primary_concept.concept,
+            visual_subject=seg.primary_concept.intended_visual_explanation or sg.concept,
+            visual_action=", ".join(seg.primary_concept.actions) or cam_move,
+            environment=sg.environment.environment_id,
+            camera_movement=cam_move,
+            composition=comp,
+            asset_selection=(seg.selected_assets[0] if seg.selected_assets else ""),
+            expected_visual_message=f"{headline} {callout}".strip() or seg.primary_concept.intended_visual_explanation,
+            scientific_domain=plan.inferred_domain,
+            topic=topic_str,
+        )
+        ai_sel = ai_lib.select_asset_for_scene(
+            vis_spec,
+            job_id=resolved_job_id,
+            prev_scene_subject=prev_subject,
+            episode_used_asset_ids=episode_used_ids,
+        )
+        if ai_sel.get("selected_asset_id"):
+            episode_used_ids.add(str(ai_sel["selected_asset_id"]))
+        align_ev = evaluate_scene_narration_alignment(vis_spec)
+        episode_ai_records.append({
+            "segment_id": seg.segment_id,
+            "visual_spec": vis_spec.to_dict(),
+            "asset_intelligence": ai_sel,
+            "narration_alignment": align_ev,
+        })
+        prev_subject = vis_spec.visual_subject
 
         # Universal TerraMind Presenter ("Aria") state & motion-graphic UI metadata
         _stage_presenter_map = {
@@ -593,4 +679,5 @@ def plan_episode_scene_graphs(
         if seg.selected_assets:
             prev_asset = seg.selected_assets[0]
     plan.human_review_required = any(s.human_review_required for s in plan.segments) or plan.overall_confidence < 0.60
+    episode["asset_intelligence_report"] = episode_ai_records
     return plan, scene_graphs

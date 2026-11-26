@@ -260,7 +260,27 @@ def attach_semantic_plan_to_episode(
     specialized_family = cinematic_2d.detect_cinematic_family(topic)
     reg = get_default_registry()
 
-    plan, scene_graphs = plan_episode_scene_graphs(episode, shots=shots if shots else None, registry=reg)
+    plan, scene_graphs = plan_episode_scene_graphs(
+        episode,
+        shots=shots if shots else None,
+        registry=reg,
+        job_id=dest_dir.name if dest_dir else None,
+    )
+    if dest_dir is not None and isinstance(episode.get("asset_intelligence_report"), list):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        (dest_dir / "asset_intelligence_report.json").write_text(
+            json.dumps(
+                {
+                    "job_id": dest_dir.name,
+                    "topic": topic,
+                    "domain": plan.inferred_domain,
+                    "segments_evaluated": len(episode["asset_intelligence_report"]),
+                    "records": episode["asset_intelligence_report"],
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
 
     selection_rows: list[dict[str, Any]] = []
     if shots and len(shots) == len(scene_graphs):
