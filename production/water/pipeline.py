@@ -62,6 +62,7 @@ from agents import (
 from core.agent_contract import classify_runtime_failure, validate_agent_output
 from core.approval_integrity import atomic_write_json
 from core.director import StudioDirector, _lock_manager_brief
+from core.observability import build_unified_production_report, classify_operator_status
 from core.production_state import (
     DuplicateJobExecutionError,
     JobExecutionLock,
@@ -2125,6 +2126,36 @@ class ScreeningRoomPipeline:
                 )
 
             report["delivery_status"] = "VERIFIED_TECHNICAL_AND_CREATIVE"
+            report["observability"] = build_unified_production_report(
+                job_id=job_id,
+                topic=topic,
+                category=seed_pillar,
+                started_at=str(self.status.get("created_at") or _now()),
+                finished_at=report.get("finished_at"),
+                current_stage="qa_creative",
+                canonical_state="HUMAN_REVIEW",
+                agent_history=[r.get("provenance") for r in self._handoff_reports if isinstance(r, dict) and r.get("provenance")],
+                provider_history=list((llm_summary or {}).get("providers_used") or []),
+                fallback_events=[],
+                retry_counts=int(sum(int(r.get("revision_attempts") or 0) for r in self._handoff_reports if isinstance(r, dict))),
+                token_usage={"total_tokens": int((llm_summary or {}).get("total_tokens") or 0), "total_calls": int((llm_summary or {}).get("total_calls") or 0)},
+                api_errors=[],
+                render_duration_seconds=round(time.perf_counter() - started, 2),
+                qa_results={
+                    "technical_qa_status": report.get("technical_qa_status"),
+                    "creative_qa_status": report.get("creative_qa_status"),
+                    "semantic_qa_status": report.get("semantic_qa_status"),
+                },
+                evidence_status={
+                    "fact_check_verdict": verdict,
+                    "evidence_gate_status": gate["evidence_gate_status"],
+                    "publication_approval_status": gate["publication_approval_status"],
+                },
+                human_approval_status=str(report.get("approval_status") or "PENDING_HUMAN_REVIEW"),
+                final_artifact_location=str(film),
+                final_artifact_hash=film_sha,
+                jobs_dir=self.jobs_root,
+            )
             atomic_write_json(report_path, report)
             self._write_provenance()
             self._stage_state(
@@ -2244,6 +2275,7 @@ class ScreeningRoomPipeline:
             "issues": rep.get("issues", []),
             "failed_at": _now(),
         }
+        self.status["error"]["operator_diagnostic"] = classify_operator_status(self.status)
         self.status["current_stage"] = None
         self._write_status()
         write_json(self.job_dir / "error.json", self.status["error"])
