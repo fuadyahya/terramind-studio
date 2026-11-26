@@ -76,3 +76,13 @@ database/.terramind_vault.key
 .backup_mandate_src_*/
 .agents/
 skills-lock.json
+
+# --- Phase 1 Git hygiene additions ---
+jobs/
+*.mkv
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3-wal
+*.sqlite3-shm
