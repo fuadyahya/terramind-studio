@@ -310,8 +310,8 @@ class PillarRoutingApiTests(_SiteCase):
     def test_pillars_endpoint_lists_the_configured_pillars(self):
         data = self.client.get("/api/pillars").get_json()
         self.assertEqual(data["pillars"],
-                         ["science", "history", "technology", "psychology",
-                          "phenomena"])
+                         ["science", "history", "space", "psychology",
+                          "phenomena", "story"])
         self.assertTrue(data["auto_classify"])
 
     def test_classify_routes_by_topic_not_by_a_fixed_list(self):
@@ -336,8 +336,8 @@ class PillarRoutingApiTests(_SiteCase):
         self.assertEqual(data["creative_standard"], "TerraMind V2.1")
         self.assertEqual(data["approval_gates"], ["creative_review", "publication"])
         self.assertEqual(data["content_pillars"],
-                         ["science", "history", "technology", "psychology",
-                          "phenomena"])
+                         ["science", "history", "space", "psychology",
+                          "phenomena", "story"])
         self.assertIn("qa_creative", [s["key"] for s in data["stage_plan"]])
         # capability flags only — never a credential or a credential field
         payload = json.dumps(data).lower()

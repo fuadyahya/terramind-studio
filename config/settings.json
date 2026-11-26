@@ -10,11 +10,12 @@
   "content_pillars": [
     "science",
     "history",
-    "technology",
+    "space",
     "psychology",
-    "phenomena"
+    "phenomena",
+    "story"
   ],
-  "content_pillars_note": "Five supported pillars. Topic routing lives in core/director.py:_infer_pillar (topic-aware, never a fixed topic list); astronomy is a science sub-domain and the renderer specialises its plate identity (SPACE STUDIES / ASTRONOMY) via production/water/episode.resolve_identity. The legacy pillar value 'space' is still accepted for historical jobs and explicit requests.",
+  "content_pillars_note": "Six approved TerraMind categories (Science, History, Space, Psychology, Phenomena, Story). Topic routing lives in core/director.py:_infer_pillar; legacy pillar value 'technology' remains supported as a Science/Engineering alias for historical jobs.",
   "visual_style": "rich_illustrated_cartoon_explainer",
   "atlas_style": "illustrated_atlas_motion_explainer",
   "golden_reference": "V2.1-Follow-the-Bolt.mp4",

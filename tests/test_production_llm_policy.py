@@ -69,8 +69,8 @@ class ShippedConfigurationTests(unittest.TestCase):
         self.assertEqual(llm["fallback"], "ollama")
         self.assertIs(llm["allow_fallback"], False)
         self.assertEqual(settings["content_pillars"],
-                         ["science", "history", "technology", "psychology",
-                          "phenomena"])
+                         ["science", "history", "space", "psychology",
+                          "phenomena", "story"])
         safety = settings["safety"]
         self.assertTrue(safety["require_human_review_before_publish"])
         self.assertFalse(safety["auto_publish_enabled"])

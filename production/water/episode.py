@@ -46,12 +46,13 @@ hasn't haven't couldn't shouldn't wouldn't didn't doesn't
 STOPWORDS = _STOPWORDS
 
 _SERIES_BY_PILLAR = {
-    "space": ("SPACE STUDIES", "ASTRONOMY"),        # legacy astronomy pillar
+    "space": ("SPACE STUDIES", "COSMOS & ASTRONOMY"),
     "science": ("SCIENCE STUDIES", "NATURAL SCIENCE"),
     "history": ("HISTORY STUDIES", "CIVILIZATION"),
     "technology": ("TECHNOLOGY STUDIES", "ENGINEERING"),
     "psychology": ("PSYCHOLOGY STUDIES", "MIND & BEHAVIOUR"),
     "phenomena": ("PHENOMENA STUDIES", "OBSERVED PHENOMENA"),
+    "story": ("STORY CHRONICLES", "NARRATIVE & DRAMA"),
 }
 
 # TerraMind V2.1 dimension 8 (art direction) requires an *episode-specific*

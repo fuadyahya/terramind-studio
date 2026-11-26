@@ -175,7 +175,14 @@ class StudioDirector:
         topic itself (see ``production/water/episode.resolve_identity``).
         """
 
+        import re as _re
+
         text = str(topic).lower()
+
+        def _matches_kw(kw: str) -> bool:
+            if kw in ("story", "tale", "myth"):
+                return bool(_re.search(rf"\b{_re.escape(kw)}\b", text))
+            return kw in text
 
         categories = {
             "history": (
@@ -224,19 +231,27 @@ class StudioDirector:
                 "supercell", "whirlpool", "geyser", "sinkhole", "fire whirl",
                 "blood rain", "glow", "fluorescen",
             ),
-            "science": (
+            "story": (
+                "story", "folklore", "myth", "mythology", "legend", "legends",
+                "fictional", "drama", "true story", "keepers", "flannan",
+                "tale", "folktale", "narrative", "parable", "vanishing",
+            ),
+            "space": (
                 "astronomy", "space", "planet", "galaxy", "universe",
                 "black hole", "astronaut", "cosmos", "solar system", "moon",
-                "mars", "star", "orbit", "earthquake", "volcano", "tectonic",
-                "physics", "chemistry",
-                "biology", "ocean", "climate", "weather", "electricity",
-                "energy", "atom", "cell", "geology", "science",
+                "mars", "star", "orbit", "exoplanet", "nebula", "supernova",
+                "rocket", "telescope", "milky way", "james webb",
+            ),
+            "science": (
+                "earthquake", "volcano", "tectonic",
+                "physics", "chemistry", "biology", "ocean", "climate",
+                "weather", "electricity", "atom", "cell", "geology", "science",
             ),
         }
 
-        for pillar_name in ("history", "technology", "psychology",
-                            "phenomena", "science"):
-            if any(keyword in text for keyword in categories[pillar_name]):
+        for pillar_name in ("story", "history", "technology", "psychology",
+                            "phenomena", "space", "science"):
+            if any(_matches_kw(keyword) for keyword in categories[pillar_name]):
                 return pillar_name
 
         return "science"
