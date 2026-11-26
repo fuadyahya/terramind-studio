@@ -2956,7 +2956,7 @@ def _apply_clean_overlays(
     #    and on full-bleed Illustrated Atlas shots that already carry bespoke editorial typography)
     if isinstance(shot, dict):
         _rname_ov = str(shot.get("shot_renderer") or "")
-        _is_atlas_editorial = _rname_ov.startswith(("bolt_", "wc_", "sat_0", "atlas_universal"))
+        _is_atlas_editorial = _rname_ov.startswith(("bolt_", "wc_", "sat_0", "atlas_universal", "semantic:"))
         if not _is_atlas_editorial:
             out = kinetic_text.render_kinetic_shot_callout(
                 out,

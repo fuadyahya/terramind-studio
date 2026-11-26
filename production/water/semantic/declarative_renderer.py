@@ -547,21 +547,34 @@ def render_scene_graph(
     if stage == "force_flow":
         ikit.draw_causal_arrow(d, width * 0.22, height * 0.67, width * 0.78, height * 0.67, _hex_rgba(palette["secondary"], 230), width=5, progress=min(1.0, 0.25 + 0.75 * t))
 
-    # Universal layout ownership: opening episode title owns upper header safe zone on Scene 1
+    # Universal overlay lifecycle:
+    # - Opening episode title exclusively owns the upper header band on Scene 1 (0.15s..2.75s via render.py).
+    # - Non-opening shots keep compact progress/section markers strictly above y=108 and display
+    #   a brief, time-bounded kinetic editorial reveal (0.04 <= t <= 0.32) that clears cleanly
+    #   before mid-shot & scene transitions — preventing persistent top-band header clutter.
     owner = str(getattr(scene_graph, "layout_ownership", "scene_editorial") or "scene_editorial")
     if not suppress_editorial_header and owner != "opening_title":
         step_i = int(getattr(scene_graph, "step_index", 0) or 0)
         tot_s = int(getattr(scene_graph, "total_steps", 4) or 4)
         if step_i > 0:
-            mgraph.draw_step_progress_bar(d, width, int(height * 0.045), step_i, tot_s)
+            mgraph.draw_step_progress_bar(d, width, int(height * 0.036), step_i, tot_s)
         sec_pill = str(getattr(scene_graph, "section_pill", "") or "")
         if sec_pill:
-            mgraph.draw_section_pill(d, width, int(height * 0.058), sec_pill, palette, progress=min(1.0, max(0.25, t * 2.5)))
-        if scene_graph.editorial_kicker or scene_graph.editorial_headline:
-            ikit.draw_editorial_header(d, scene_graph.editorial_kicker, scene_graph.editorial_headline, palette)
-        for ci, chip_txt in enumerate((getattr(scene_graph, "motion_chips", None) or [])[:2]):
-            cp = mgraph.stagger_progress(t * 3.0, ci, delay_s=0.18, duration_s=0.40)
-            mgraph.draw_motion_chip(d, int(width * 0.055), int(height * 0.185) + ci * 52, chip_txt, palette, progress=cp, tone="accent" if ci == 0 else "primary", width_ref=width)
+            mgraph.draw_section_pill(d, width, int(height * 0.052), sec_pill, palette, progress=min(1.0, max(0.25, t * 2.5)))
+        # Time-bounded kinetic arrival headline (clears cleanly after t > 0.56 before scene transition)
+        if (scene_graph.editorial_kicker or scene_graph.editorial_headline) and (0.04 <= t <= 0.56):
+            ikit.draw_editorial_header(d, scene_graph.editorial_kicker, scene_graph.editorial_headline, palette, y=int(height * 0.105))
+        # Deduplicated motion chip(s) positioned cleanly below the opening-title band (y >= 0.195 * H)
+        _seen_txt = {sec_pill.upper(), str(scene_graph.editorial_headline or "").strip().rstrip(".").upper()}
+        _chip_idx = 0
+        for chip_txt in (getattr(scene_graph, "motion_chips", None) or [])[:2]:
+            norm_c = str(chip_txt or "").strip().upper()
+            if not norm_c or any(norm_c in s or s in norm_c for s in _seen_txt if s):
+                continue
+            _seen_txt.add(norm_c)
+            cp = mgraph.stagger_progress(t * 3.0, _chip_idx, delay_s=0.18, duration_s=0.40)
+            mgraph.draw_motion_chip(d, int(width * 0.055), int(height * 0.195) + _chip_idx * 52, chip_txt, palette, progress=cp, tone="accent" if _chip_idx == 0 else "primary", width_ref=width)
+            _chip_idx += 1
 
     # 3. Render clamped declarative callout labels
     font = dtok.load_font("bold", 20)

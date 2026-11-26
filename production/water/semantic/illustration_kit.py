@@ -150,18 +150,18 @@ def draw_editorial_header(
     if not kicker and not headline:
         return
     try:
-        f_kick = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 15)
-        f_head = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 38)
+        f_kick = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 14)
+        f_head = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 30)
     except Exception:
         f_kick = f_head = ImageFont.load_default()
 
     if kicker:
-        d.text((x, y), f"// {kicker.upper()[:34]}", fill=hex_rgba(pal.get("muted", "#9bb8c9"), 215), font=f_kick)
+        d.text((x, y), f"// {kicker.upper()[:34]}", fill=hex_rgba(pal.get("muted", "#9bb8c9"), 210), font=f_kick)
     if headline:
-        # Subtle shadow + crisp warm-cream V2.1 editorial headline
+        # Subtle shadow + crisp editorial slate-cream (high contrast on mobile, distinct from bright opening title)
         hl = headline[:26]
-        d.text((x + 2, y + 26), hl, fill=(6, 10, 16, 180), font=f_head)
-        d.text((x, y + 24), hl, fill=(246, 242, 226, 248), font=f_head)
+        d.text((x + 2, y + 24), hl, fill=(6, 10, 16, 180), font=f_head)
+        d.text((x, y + 22), hl, fill=(202, 210, 216, 240), font=f_head)
 
 
 def draw_causal_arrow(

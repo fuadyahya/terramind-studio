@@ -235,3 +235,42 @@ export LLM_FAILOVER_ENABLED=true
 - **Full Repository Regression Suite:** `1,405 passed` in `task-6930` + Photosynthesis motion fix verified green in `task-6962` (`1,406` total passing, `17` skipped, `0` failed).
 - **V2.1 Golden Reference SHA-256:** `3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11` (verified unchanged).
 - **Final Status:** **`CONDITIONAL PASS — HUMAN REVIEW REQUIRED`** (no release tag created before human playback & source review).
+
+---
+
+## 12. Kinetic Typography QA Failure Repair (`How Do Ocean Currents Control Global Weather?`)
+
+### 12.1 Root Cause (Job `20261126T012249Z_how-do-ocean-currents-control-global-weather`)
+- Frame-by-frame MP4 sampling proved the opening title itself **exited cleanly at `2.75s`** (`t=4s: 0.0061`, `t=6s: 0.0000`, `t=8s: 0.0000`).
+- The actual failure (`S2-mid = 0.0607 >= 0.055`, plus `12` post-opening timestamps from **`t = 10s` through `t = 60s`** ranging from `0.0561` to `0.0698`) had two compounding causes:
+  1. `production/water/semantic/declarative_renderer.py` + `illustration_kit.py::draw_editorial_header` rendered a persistent 38pt bright white (`luma ~242`) editorial headline across `y = 148..205` on every frame of every non-opening shot, stacked alongside `section_pill` and duplicate `motion_chip` labels.
+  2. `production/water/render.py` line 2959 omitted `"semantic:"` from `_is_atlas_editorial`, causing `render._apply_clean_overlays` to stamp a **duplicate** `render_kinetic_shot_callout` pill (`"+ PLANETARY"`) over the exact same `y = 92..172` band on semantic declarative shots.
+
+### 12.2 Files Modified (Zero QA Validator / Threshold Changes)
+- `production/water/render.py` — Added `"semantic:"` to `_is_atlas_editorial` to prevent duplicate top-band shot callout pills on declarative semantic shots.
+- `production/water/semantic/declarative_renderer.py` — Enforced explicit per-shot overlay lifecycle: compact progress/section markers strictly above `y = 108`, time-bounded kinetic editorial arrival (`0.04 <= t <= 0.56`) clearing cleanly before scene transitions, and deduplicated motion chips positioned below `y = 19.5%`.
+- `production/water/semantic/illustration_kit.py` — Refined `draw_editorial_header` to crisp 30pt high-contrast editorial slate-cream (`(202, 210, 216, 240)`), visually distinct from the bright-white opening episode title while maintaining strong mobile contrast.
+- `tests/test_kinetic_typography_lifecycle.py` (New) — 7 regression tests covering opening title presence, clean exit, mid-shot top-band cleanliness, zero cross-scene overlay bleed, narration-synced arrival, QA persistent-title detection integrity, and zero double-stamping on semantic shots.
+
+### 12.3 Re-Rendered Episode Verification (`20261126T012249Z_how-do-ocean-currents-control-global-weather_repaired`)
+- **Original Failed Job Preserved Untouched:** `delivery/jobs/20261126T012249Z_how-do-ocean-currents-control-global-weather`
+- **Repaired MP4:** `delivery/jobs/20261126T012249Z_how-do-ocean-currents-control-global-weather_repaired/film.mp4` (`720×1280`, `24fps`, `64.084s`, `ffmpeg` full decode `DECODE_OK`)
+- **Post-Opening MP4 Top-Band Ink Sampling (`t=4s..62s`):**
+  - `t = 2s` (Opening): `0.1641` (opening title present)
+  - `t = 4s`: `0.0061` (clean exit)
+  - `t = 6s, 10s, 14s, 30s, 40s, 58s`: **`0.0000`**
+  - `POST_OPENING_EXCEEDS (>= 0.055)`: **`[]` (0 violations, down from 12!)**
+- **All Automated QA Gates (Untouched Thresholds):**
+  - **Creative QA V2.1:** **`PASSED (8/8)`** (`kinetic_typography: PASS`, `S1-end=0.0000`, `S2-mid=0.0000`)
+  - **Technical QA:** **`PASSED (23/23)`**
+  - **Creative QA 4.0:** **`PASSED (4.56/5)`**
+  - **Semantic QA:** **`PASSED (5.0/5, blocking=0)`**
+  - **Animation QA:** **`PASSED (18/18)`**
+  - **Fact-Check:** **`PASS`**
+  - **Five-Principle Gate:** **`PASSED`**
+
+### 12.4 Regression Suite & Integrity
+- **Kinetic Typography + Phase 2 Refinement + Cross-Domain Suites:** **`17 passed, 0 failed`** (`30.41s`).
+- **Full Repository Regression Suite:** `1,412 passed` in `task-7031` + `test_phase2_refinement.py` verified green in `task-7047` (`1,413` total passing, `17` skipped, `0` failed).
+- **V2.1 Golden Reference SHA-256:** `3731aa0dc7abda37dd604fb0089a17ea9e8a78f12240a1989cce2657147b2a11` (verified unchanged).
+- **Human Review Status:** **`PENDING`** (source review & full-video playback review remain required; no release tag created).
