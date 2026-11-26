@@ -387,3 +387,161 @@ def evaluate_episode_fact_check(
         "needs_human_review_count": hr_cnt,
         "assessments": assessments,
     }
+
+
+# ---------------------------------------------------------------------------
+# 4. Canonical Evidence Contract & Narrative Separation (Phase 1 Workstream 6)
+# ---------------------------------------------------------------------------
+NARRATIVE_SCIENTIFIC_STATEMENT = "SCIENTIFIC_STATEMENT"
+NARRATIVE_VERIFIED_FACT = "VERIFIED_HISTORICAL_FACT"
+NARRATIVE_TRADITIONAL_FOLKLORE = "TRADITIONAL_ACCOUNT_OR_FOLKLORE"
+NARRATIVE_FICTIONAL_RECONSTRUCTION = "FICTIONAL_RECONSTRUCTION"
+
+_FOLKLORE_MARKERS = ("legend", "folklore", "myth", "oral tradition", "traditional account", "mythology")
+_RECONSTRUCTION_MARKERS = ("imagined", "fictional", "reconstructed", "dramatized", "dialogue", "hypothetically")
+
+
+def classify_narrative_epistemology(claim_text: str, *, pillar: str = "science", explicitly_marked: str | None = None) -> str:
+    """Distinguish verified facts from traditional folklore or fictional reconstruction."""
+    if explicitly_marked in {
+        NARRATIVE_VERIFIED_FACT,
+        NARRATIVE_TRADITIONAL_FOLKLORE,
+        NARRATIVE_FICTIONAL_RECONSTRUCTION,
+        NARRATIVE_SCIENTIFIC_STATEMENT,
+    }:
+        return str(explicitly_marked)
+    low = str(claim_text or "").lower()
+    if any(m in low for m in _RECONSTRUCTION_MARKERS):
+        return NARRATIVE_FICTIONAL_RECONSTRUCTION
+    if any(m in low for m in _FOLKLORE_MARKERS):
+        return NARRATIVE_TRADITIONAL_FOLKLORE
+    if str(pillar or "").strip().lower() in ("history", "story"):
+        return NARRATIVE_VERIFIED_FACT
+    return NARRATIVE_SCIENTIFIC_STATEMENT
+
+
+def build_evidence_contract_records(
+    assessments: list[dict[str, Any]],
+    sources: list[dict[str, Any]],
+    *,
+    pillar: str = "science",
+    reviewer_decision: str = "PENDING_HUMAN_REVIEW",
+) -> list[dict[str, Any]]:
+    """Build Workstream 6 canonical 13-field evidence contract records."""
+    by_id = {
+        str(s.get("source_id") or ""): s
+        for s in sources
+        if isinstance(s, dict) and s.get("source_id")
+    }
+    records: list[dict[str, Any]] = []
+    for idx, item in enumerate(assessments or [], start=1):
+        if not isinstance(item, dict):
+            continue
+        claim_text = str(item.get("exact_claim") or item.get("claim") or "").strip()
+        if not claim_text:
+            continue
+        sids = list(item.get("supporting_source_ids") or [])
+        src = by_id.get(str(sids[0])) if sids else None
+        v_status = str(item.get("verification_status") or VERIFICATION_UNVERIFIED)
+        if v_status == VERIFICATION_VERIFIED:
+            conf = "HIGH"
+        elif v_status == VERIFICATION_PARTIALLY_VERIFIED:
+            conf = "MEDIUM"
+        elif v_status == VERIFICATION_CONTRADICTED:
+            conf = "HIGH"
+        else:
+            conf = "LOW"
+
+        narr_cls = classify_narrative_epistemology(
+            claim_text,
+            pillar=pillar,
+            explicitly_marked=item.get("narrative_classification"),
+        )
+        # Historical/Story non-factual accounts or unverified claims must NEVER masquerade as VERIFIED_HISTORICAL_FACT
+        if str(pillar or "").lower() in ("history", "story") and narr_cls == NARRATIVE_VERIFIED_FACT and v_status != VERIFICATION_VERIFIED:
+            narr_cls = NARRATIVE_TRADITIONAL_FOLKLORE if v_status == VERIFICATION_PARTIALLY_VERIFIED else NARRATIVE_FICTIONAL_RECONSTRUCTION
+
+        records.append({
+            "claim_id": str(item.get("claim_id") or f"claim_{idx:03d}"),
+            "claim_text": claim_text,
+            "source_title": str(src.get("title") or "") if src else "",
+            "source_url": str(src.get("source_url") or src.get("url") or src.get("oa_url") or "") if src else "",
+            "author_or_organization": ", ".join(src.get("authors") or []) if (src and isinstance(src.get("authors"), list)) else str((src or {}).get("journal") or ""),
+            "publication_date": str((src or {}).get("publication_year") or ""),
+            "doi": str((src or {}).get("doi") or ""),
+            "retrieved_timestamp": str((src or {}).get("retrieved_at") or ""),
+            "verification_status": v_status,
+            "supporting_passage": str(item.get("evidence_excerpt") or ""),
+            "contradictory_evidence": item.get("reason", "") if v_status == VERIFICATION_CONTRADICTED else "",
+            "confidence": conf,
+            "reviewer_decision": reviewer_decision,
+            "narrative_classification": narr_cls,
+        })
+    return records
+
+
+def audit_fact_check_integrity(
+    research: dict[str, Any],
+    fact_check_output: dict[str, Any],
+    *,
+    pillar: str = "science",
+) -> dict[str, Any]:
+    """Run deterministic claim/source integrity audit on live FactChecker artifacts (zero fabrication)."""
+    raw_sources = list(research.get("scholarly_sources") or [])
+    reports = {
+        str(r.get("source_id") or ""): r
+        for r in (fact_check_output.get("source_verification_reports") or research.get("source_verification_reports") or [])
+        if isinstance(r, dict) and r.get("source_id")
+    }
+    norm_sources: list[dict[str, Any]] = []
+    id_counts = {IDENTITY_VERIFIED: 0, IDENTITY_UNVERIFIED: 0, IDENTITY_MISMATCH: 0}
+    for src in raw_sources:
+        if not isinstance(src, dict):
+            continue
+        sid = str(src.get("source_id") or src.get("doi") or "").strip()
+        rep = reports.get(sid)
+        if isinstance(rep, dict) and isinstance(rep.get("identity_verification"), dict):
+            id_stat = str(rep["identity_verification"].get("status") or IDENTITY_UNVERIFIED).upper()
+        else:
+            id_stat = str(src.get("identity_verification_status") or IDENTITY_UNVERIFIED).upper()
+        if id_stat not in id_counts:
+            # Verify deterministically if DOI syntax or title is invalid
+            v = verify_source_identity(src, independent_record=None)
+            id_stat = v["status"]
+        id_counts[id_stat] += 1
+        norm_sources.append({**src, "source_id": sid or f"src_{len(norm_sources) + 1}", "identity_status": id_stat})
+
+    existing_claims: list[dict[str, Any]] = []
+    for item in (research.get("key_claims") or []):
+        if isinstance(item, dict) and str(item.get("claim") or "").strip():
+            existing_claims.append(item)
+        elif isinstance(item, str) and item.strip():
+            existing_claims.append({"claim": item.strip()})
+    if not existing_claims:
+        for item in (fact_check_output.get("claim_assessments") or []):
+            if isinstance(item, dict) and str(item.get("claim") or "").strip():
+                existing_claims.append(item)
+
+    claims_res = extract_structured_claims(existing_claims=existing_claims)
+    eval_res = evaluate_episode_fact_check(claims_result=claims_res, verified_sources=norm_sources)
+    contract_records = build_evidence_contract_records(
+        eval_res.get("assessments") or [],
+        norm_sources,
+        pillar=pillar,
+    )
+    return {
+        "module": "core.fact_check_integrity",
+        "pillar": pillar,
+        "status": eval_res["status"],
+        "verdict": eval_res["verdict"],
+        "claim_count": eval_res["claim_count"],
+        "verified_count": eval_res["verified_count"],
+        "partially_verified_count": eval_res["partially_verified_count"],
+        "unverified_count": eval_res["unverified_count"],
+        "contradicted_count": eval_res["contradicted_count"],
+        "needs_human_review_count": eval_res["needs_human_review_count"],
+        "source_identity_counts": id_counts,
+        "integrity_gate_passed": eval_res["status"] != "FACT_CHECK_FAILED" and eval_res["claim_count"] > 0,
+        "evidence_contract_records": contract_records,
+        "reason": eval_res.get("reason") or "",
+    }

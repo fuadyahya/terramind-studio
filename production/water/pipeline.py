@@ -1164,6 +1164,7 @@ class ScreeningRoomPipeline:
                 )
 
                 # Attempt 2: Targeted domain-mechanism scholarly retrieval + Fact Checker
+                cumulative_sources_retrieved = len(research.get("scholarly_sources") or [])
                 for rec_attempt in (2, 3):
                     if gate["evidence_gate_passed"]:
                         break
@@ -1189,11 +1190,14 @@ class ScreeningRoomPipeline:
                         )
                         if isinstance(recovered_research, dict) and recovered_research:
                             research = recovered_research
+                            dedup_cnt = len(research.get("scholarly_sources") or [])
+                            cumulative_sources_retrieved += dedup_cnt
                             write_json(self.job_dir / "02_research.json", research)
                             self._stage_state(
                                 "research", "PASSED",
                                 f"targeted recovery attempt {rec_attempt}: "
-                                f"{len(research.get('scholarly_sources') or [])} relevant source(s)",
+                                f"{dedup_cnt} deduplicated source(s) "
+                                f"({cumulative_sources_retrieved} cumulative across recovery)",
                             )
                     except Exception as exc:
                         attempts_log.append({
@@ -1236,6 +1240,8 @@ class ScreeningRoomPipeline:
                     "final_evidence_gate_status": gate["evidence_gate_status"],
                     "final_publication_approval_status": gate["publication_approval_status"],
                     "recovered": bool(gate["evidence_gate_passed"]),
+                    "deduplicated_source_count": len(research.get("scholarly_sources") or []),
+                    "cumulative_source_count": cumulative_sources_retrieved,
                     "attempts": attempts_log,
                     "original_research_snapshot": orig_res_path.name,
                     "original_fact_check_snapshot": orig_fc_path.name,

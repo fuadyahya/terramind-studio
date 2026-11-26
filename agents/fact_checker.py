@@ -9,6 +9,7 @@ from core.evidence import (
     evaluate_evidence_gate,
     normalize_claim_record,
 )
+from core.fact_check_integrity import audit_fact_check_integrity
 from core.utils import parse_json_response
 
 
@@ -859,6 +860,15 @@ Return JSON only."""
             "missing_evidence": gate["missing_evidence"],
             "recommended_recovery_action": gate["recommended_recovery_action"],
         }
+        # Live integration of deterministic Fact-Check Integrity & Canonical Evidence Contract
+        pillar_val = str(payload.get("pillar") or research.get("pillar") or "science")
+        integrity = audit_fact_check_integrity(research, output, pillar=pillar_val)
+        output["fact_check_integrity"] = integrity
+        output["evidence_contract_records"] = integrity["evidence_contract_records"]
+        if integrity["claim_count"] == 0:
+            output["evidence_gate_passed"] = False
+            output["insufficient_evidence"] = True
+            output["evidence_gate_status"] = GATE_INSUFFICIENT_EVIDENCE
         return output
 
     def demo_response(self, payload):
