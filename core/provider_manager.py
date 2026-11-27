@@ -890,6 +890,7 @@ class MultiProviderManager:
         schema_validator: Callable[[dict[str, Any]], list[str]] | None = None,
         job_id: str = "default",
         cancel_event: threading.Event | None = None,
+        provider_order: list[str] | tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         """Execute a resilient JSON generation across configured providers with quota-aware 429 & local-first fallback."""
         if self.job_spend_usd.get(job_id, 0.0) >= self.job_budget_usd:
@@ -899,7 +900,12 @@ class MultiProviderManager:
 
         policy = get_agent_routing_policy(agent_name)
         trace: list[str] = []
-        candidates = self.provider_order if self.failover_enabled else self.provider_order[:1]
+        base_order = (
+            [p for p in provider_order if p in self.adapters]
+            if provider_order is not None
+            else self.provider_order
+        ) or self.provider_order
+        candidates = base_order if self.failover_enabled else base_order[:1]
         all_secrets = [a.api_key for a in self.adapters.values() if a.api_key]
         cloud_failed_reason: str | None = None
 

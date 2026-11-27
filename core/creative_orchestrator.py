@@ -145,17 +145,22 @@ class CapabilityModelRouter:
 
     def _ollama_models(self) -> list[str]:
         pm = self._get_pm()
-        adapter = getattr(pm, "_adapters", {}).get("ollama")
+        adapters = getattr(pm, "adapters", None) or getattr(pm, "_adapters", {})
+        adapter = adapters.get("ollama") if isinstance(adapters, dict) else None
         if adapter is None:
             return []
         try:
-            avail = bool(adapter.is_available())
-            if not avail:
-                return []
+            avail_fn = getattr(adapter, "is_available", None)
+            if callable(avail_fn):
+                if not bool(avail_fn()):
+                    return []
+            elif hasattr(adapter, "check_health"):
+                if not bool((adapter.check_health(timeout=1.5) or {}).get("reachable")):
+                    return []
             list_fn = getattr(adapter, "list_installed_models", None)
             if callable(list_fn):
                 return list(list_fn() or [])
-            default_m = getattr(adapter, "default_model", "qwen2.5:3b")
+            default_m = getattr(adapter, "default_model", getattr(adapter, "model", "qwen2.5:3b"))
             return [default_m] if default_m else ["qwen2.5:3b"]
         except Exception:
             return []
@@ -207,29 +212,41 @@ class CapabilityModelRouter:
         system_prompt: str,
         user_payload: Any,
         *,
-        max_tokens: int = 1800,
+        job_id: str = "default",
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         """Execute JSON task with capability routing + provider failover."""
         route = self.select_route(capability)
         pm = self._get_pm()
-        # Temporarily favor preferred provider order via MultiProviderManager policy/call
         resp = pm.execute_json(
             agent_name=agent_name,
             system_prompt=system_prompt,
-            user_payload=user_payload,
-            max_tokens=max_tokens,
+            user_payload=user_payload if isinstance(user_payload, dict) else {"payload": user_payload},
+            job_id=job_id,
+            provider_order=route["provider_order"],
         )
+        if isinstance(resp, dict):
+            parsed = dict(resp.get("data") or {})
+            actual_provider = resp.get("provider") or route["primary_provider"]
+            actual_model = resp.get("model") or ""
+            fb_used = bool(resp.get("fallback_reason") or actual_provider != route["primary_provider"])
+            latency_ms = float(resp.get("latency_ms") or 0.0)
+        else:
+            parsed = dict(getattr(resp, "parsed_json", None) or getattr(resp, "data", {}) or {})
+            actual_provider = getattr(resp, "provider", route["primary_provider"])
+            actual_model = getattr(resp, "model", "")
+            fb_used = bool(getattr(resp, "fallback_used", False))
+            latency_ms = float(getattr(resp, "latency_ms", 0.0) or 0.0)
         telemetry = {
             "agent": agent_name,
             "capability": capability,
             "tier": route["tier"],
             "planned_primary": route["primary_provider"],
-            "actual_provider": getattr(resp, "provider", route["primary_provider"]),
-            "actual_model": getattr(resp, "model", ""),
-            "fallback_used": bool(getattr(resp, "fallback_used", False)),
-            "latency_ms": float(getattr(resp, "latency_ms", 0.0) or 0.0),
+            "actual_provider": actual_provider,
+            "actual_model": actual_model,
+            "fallback_used": fb_used,
+            "latency_ms": latency_ms,
         }
-        return dict(getattr(resp, "parsed_json", None) or getattr(resp, "data", {}) or {}), telemetry
+        return parsed, telemetry
 
 
 def _token_set(text: str) -> set[str]:

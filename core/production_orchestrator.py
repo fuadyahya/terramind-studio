@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from core.approval_integrity import is_valid_human_reviewer
 from core.google_quota import DEFAULT_TIMEZONE, read_local_host_resources, utc_now_iso
 from database import DatabaseManager
 
@@ -144,8 +145,8 @@ class ProductionOrchestrator:
         clean_approver = str(approved_by or "").strip()
         if not clean_topic:
             raise ValueError("A non-empty topic is required.")
-        if not clean_approver:
-            raise ValueError("Mandatory human topic approval requires a non-empty 'approved_by' reviewer name.")
+        if not clean_approver or not is_valid_human_reviewer(clean_approver):
+            raise ValueError("Mandatory human topic approval requires a valid human 'approved_by' reviewer name (automated/placeholder identities rejected).")
 
         qdate = str(queue_date or local_today_str(self.timezone_name)).strip()
         now = utc_now_iso()

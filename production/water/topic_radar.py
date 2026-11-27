@@ -1172,6 +1172,10 @@ class TopicRadarManager:
 
     def ensure_initial_suggestions(self, *, probe_live_sources: bool = False) -> list[dict[str, Any]]:
         """Guarantee 5 active suggestions per category (30 total across 6 categories) on first load."""
+        # Never overwrite explicit refresh telemetry or re-inject curated cards after an explicit refresh.
+        if self.db.list_topic_refresh_requests(limit=1):
+            return self.list_active_suggestions()
+
         existing = self.db.list_topic_suggestions(include_archived=False, limit=600)
         active_by_cat: dict[str, int] = {c: 0 for c in CATEGORIES}
         for row in existing:
@@ -1189,6 +1193,7 @@ class TopicRadarManager:
                 probe_live_sources=probe_live_sources,
                 live_discovery=False,
                 target_fill=active_by_cat,
+                record_refresh=False,
             )
         return self.list_active_suggestions()
 
@@ -1226,6 +1231,7 @@ class TopicRadarManager:
         target_fill: dict[str, int] | None = None,
         refresh_request_id: str | None = None,
         allow_archive_recycle: bool = False,
+        record_refresh: bool = True,
     ) -> dict[str, Any]:
         """Generate a genuinely fresh, non-duplicate batch of scored suggestions."""
         norm_cats = [self._normalize_category(c) for c in categories]
@@ -1241,13 +1247,14 @@ class TopicRadarManager:
             if live_discovery
             else ["curated_catalog", "semantic_deduplication"]
         )
-        self.db.record_topic_refresh_request(
-            refresh_request_id=req_id,
-            category_scope=",".join(cats),
-            strategies=strategies,
-            provider_used="live_discovery" if live_discovery else "curated_reserve",
-            status="RUNNING",
-        )
+        if record_refresh:
+            self.db.record_topic_refresh_request(
+                refresh_request_id=req_id,
+                category_scope=",".join(cats),
+                strategies=strategies,
+                provider_used="live_discovery" if live_discovery else "curated_reserve",
+                status="RUNNING",
+            )
 
         # Exclude prior/shown suggestions BEFORE archiving unsaved batch so Refresh never recycles cards
         excluded = self._excluded_titles(include_currently_suggested=replace_unsaved)
@@ -1385,7 +1392,12 @@ class TopicRadarManager:
             live_discovery
             and source_status_by_cat
             and all(
-                bool(cat_st) and all(str(v.get("status") or "").upper() == "ERROR" for v in cat_st.values() if isinstance(v, dict))
+                bool(cat_st)
+                and all(
+                    str(v.get("status") or "").upper() in {"ERROR", "TIMEOUT", "FAILED", "UNAVAILABLE"}
+                    for v in cat_st.values()
+                    if isinstance(v, dict)
+                )
                 for cat_st in source_status_by_cat.values()
                 if isinstance(cat_st, dict)
             )
@@ -1408,16 +1420,17 @@ class TopicRadarManager:
             provider_lbl = "live_discovery" if live_discovery else "curated_reserve"
             status_msg = "No new qualifying non-duplicate topics were available from discovery sources."
 
-        self.db.update_topic_refresh_request(
-            req_id,
-            status=final_status,
-            source_status=source_status_by_cat,
-            provider_used=provider_lbl,
-            candidates_discovered=total_candidates_seen,
-            duplicates_filtered=duplicates_filtered,
-            saved_count=len(created_items),
-            error_details=error_msg or None,
-        )
+        if record_refresh:
+            self.db.update_topic_refresh_request(
+                req_id,
+                status=final_status,
+                source_status=source_status_by_cat,
+                provider_used=provider_lbl,
+                candidates_discovered=total_candidates_seen,
+                duplicates_filtered=duplicates_filtered,
+                saved_count=len(created_items),
+                error_details=error_msg or None,
+            )
 
         return {
             "refresh_request_id": req_id,

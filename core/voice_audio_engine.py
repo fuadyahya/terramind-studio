@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import subprocess
+import wave
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,17 @@ def _segment_fingerprint(text: str, profile_name: str, cfg: dict[str, Any], voic
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+def _is_valid_wav_file(path: Path) -> bool:
+    """Verify a cached WAV segment header & frame count are intact before checkpoint reuse."""
+    try:
+        if not path.is_file() or path.stat().st_size <= 44:
+            return False
+        with wave.open(str(path), "rb") as wf:
+            return wf.getnframes() > 0 and wf.getframerate() >= 16000 and wf.getnchannels() >= 1
+    except Exception:
+        return False
+
+
 def synthesize_segments_incremental(
     engine: Any,
     segments: list[str | dict[str, Any]],
@@ -149,13 +161,9 @@ def synthesize_segments_incremental(
         raw_wav = out_path / f"raw_{idx:02d}.wav"
         prev_rec = prev_by_idx.get(idx)
 
-        can_reuse = (
-            idx not in regen_set
-            and prev_rec is not None
-            and prev_rec.get("fingerprint") == fp
-            and seg_wav.is_file()
-            and seg_wav.stat().st_size > 44
-        )
+        had_prev_file = prev_rec is not None and prev_rec.get("fingerprint") == fp and seg_wav.is_file()
+        wav_intact = _is_valid_wav_file(seg_wav) if had_prev_file else False
+        can_reuse = idx not in regen_set and had_prev_file and wav_intact
         if can_reuse:
             reused_count += 1
             records.append({
@@ -163,6 +171,7 @@ def synthesize_segments_incremental(
                 "action": "reused",
             })
             continue
+        recovered_corrupt = bool(had_prev_file and not wav_intact and idx not in regen_set)
 
         metrics = engine.generate_wav(
             spoken,
@@ -197,7 +206,8 @@ def synthesize_segments_incremental(
             "spoken_text": spoken,
             "duration_s": round(float(norm.get("duration_s") or metrics.audio_duration_s), 3),
             "integrated_lufs": norm.get("output_i"),
-            "action": "synthesized",
+            "action": "recovered_corrupted" if recovered_corrupt else "synthesized",
+            "recovered_from_corruption": recovered_corrupt,
             "success": True,
         })
 
