@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -94,7 +95,13 @@ def is_valid_human_reviewer(reviewer: str | None) -> bool:
     cleaned = str(reviewer or "").strip()
     if not cleaned:
         return False
-    return cleaned.lower() not in FORBIDDEN_AUTOMATED_REVIEWERS
+    low = cleaned.lower()
+    if low in FORBIDDEN_AUTOMATED_REVIEWERS:
+        return False
+    parts = [p for p in re.split(r"[\s_\-]+", low) if p]
+    if parts and all(p in FORBIDDEN_AUTOMATED_REVIEWERS for p in parts):
+        return False
+    return True
 
 
 def read_canonical_approvals(job_dir: Path, *, strict: bool = False) -> tuple[str | None, list[dict[str, Any]]]:

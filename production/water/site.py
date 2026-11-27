@@ -189,6 +189,11 @@ def _db():
     if DB_MANAGER is not None:
         return DB_MANAGER
     try:
+        env_db = str(os.environ.get("TERRAMIND_DB_PATH") or "").strip()
+        if env_db:
+            from database.manager import DatabaseManager
+            DB_MANAGER = DatabaseManager(Path(env_db))
+            return DB_MANAGER
         settings = _load_settings()
         db_cfg = settings.get("database") or {}
         if not db_cfg.get("enabled", False):

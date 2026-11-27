@@ -371,7 +371,7 @@
     const items = res.data.suggestions || [];
 
     const latestRefresh = res.data.latest_refresh || null;
-    const refreshBanner = state.radarNoticeHtml || (latestRefresh ? `<div class="tm-notice"><strong>Latest Refresh:</strong> <code>${esc(latestRefresh.status || 'UNKNOWN')}</code> · Selected: <strong>${esc(latestRefresh.selected_count || 0)}</strong> · Generated: ${esc(latestRefresh.completed_at || latestRefresh.created_at || 'n/a')}${latestRefresh.error_message ? ` · ${esc(latestRefresh.error_message)}` : ''}</div>` : '');
+    const refreshBanner = state.radarNoticeHtml || (latestRefresh ? `<div class="tm-notice"><strong>Latest Refresh:</strong> <code>${esc(latestRefresh.status || 'UNKNOWN')}</code> · Selected: <strong>${esc(latestRefresh.saved_count ?? latestRefresh.selected_count ?? 0)}</strong> · Generated: ${esc(latestRefresh.completed_at || latestRefresh.requested_at || latestRefresh.created_at || 'n/a')}${latestRefresh.error_message ? ` · ${esc(latestRefresh.error_message)}` : ''}</div>` : '');
 
     root.innerHTML = `
       <div class="tm-section-head">

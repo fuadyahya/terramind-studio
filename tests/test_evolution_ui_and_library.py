@@ -1,6 +1,7 @@
 """Integration tests for Water 4.0 Evolution Flask APIs, Production Library, and UI assets (Part 11.5)."""
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 
 from database import DatabaseManager
 from production.water import site
+from publishing.export_profiles import probe_video_media
 
 
 class TestEvolutionAPIAndLibrary(unittest.TestCase):
@@ -42,10 +44,29 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
         site.PUB_MANAGER = self._orig_pub_mgr
         self.tmp.cleanup()
 
+    @staticmethod
+    def _create_valid_test_mp4(dest: Path) -> str:
+        """Generate a real minimal 1s 720x1280@24fps H.264/AAC MP4 via FFmpeg and return its SHA-256."""
+        ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
+        subprocess.run(
+            [
+                ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+                "-f", "lavfi", "-i", "color=c=0x162436:s=720x1280:r=24:d=1.0",
+                "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo:d=1.0",
+                "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart",
+                str(dest),
+            ],
+            check=True,
+            timeout=30,
+        )
+        return hashlib.sha256(dest.read_bytes()).hexdigest()
+
     def _seed_verified_job(self, job_id: str, topic: str, pillar: str):
         jdir = self.jobs / job_id
         jdir.mkdir(parents=True, exist_ok=True)
-        (jdir / "film.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"MP4DATA" * 40)
+        mp4_path = jdir / "film.mp4"
+        mp4_sha = self._create_valid_test_mp4(mp4_path)
         (jdir / "status.json").write_text(json.dumps({
             "job_id": job_id,
             "topic": topic,
@@ -61,8 +82,26 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
             "source": "USGS Volcano Hazards Program",
             "scenes": [{"title": "Opening", "narration": "Why do quiet mountains erupt with molten magma?"}],
         }), encoding="utf-8")
+        (jdir / "technical_qa.json").write_text(json.dumps({
+            "status": "PASSED", "duration_seconds": 1.0, "checks_passed": 23, "checks_total": 23,
+        }), encoding="utf-8")
+        (jdir / "semantic_qa.json").write_text(json.dumps({
+            "status": "PASSED", "blocking_defect_count": 0,
+        }), encoding="utf-8")
+        (jdir / "03_fact_check.json").write_text(json.dumps({
+            "verdict": "PASS_WITH_SOURCES",
+            "evidence_gate_status": "PASSED_VERIFIED",
+            "evidence_gate_passed": True,
+        }), encoding="utf-8")
         (jdir / "production_report.json").write_text(json.dumps({
-            "topic": topic, "pillar": pillar, "duration_seconds": 82.0, "delivery_status": "VERIFIED",
+            "job_id": job_id,
+            "topic": topic,
+            "pillar": pillar,
+            "duration_seconds": 1.0,
+            "delivery_status": "VERIFIED",
+            "technical_qa_status": "PASSED",
+            "creative_qa_status": "PASSED",
+            "film_sha256": mp4_sha,
         }), encoding="utf-8")
         (jdir / "qa.json").write_text(json.dumps({"renderer": "water-4.0-cinematic-2d"}), encoding="utf-8")
         (jdir / "creative_qa.json").write_text(json.dumps({
@@ -78,7 +117,7 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
             "verified_on_encoded_mp4": True,
         }), encoding="utf-8")
         self.db.start_job(job_id, topic, pillar, "live", str(jdir), job_id)
-        self.db.complete_job(job_id, "APPROVED_FOR_HUMAN_REVIEW", 95, 220, 82.0)
+        self.db.complete_job(job_id, "APPROVED_FOR_HUMAN_REVIEW", 95, 220, 1.0)
 
     def test_static_evolution_assets_serve_and_js_parses_cleanly(self):
         r_css = self.client.get("/static/studio_evolution.css")
@@ -208,6 +247,41 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
         an = r_an.get_json()
         self.assertEqual(an["platforms"]["tiktok"]["availability_status"], "NOT_CONNECTED")
         self.assertIsNone(an["platforms"]["tiktok"]["total_views"])
+
+    def test_publication_gate_rejects_corrupted_mp4_hash_mismatch_and_automated_reviewer(self):
+        # 1. Valid creative_review first; then automated reviewer identity MUST be rejected at publication gate
+        self.assertEqual(self.client.post(f"/api/episodes/{self.job_id}/approvals", json={
+            "gate": "creative_review", "decision": "APPROVED", "reviewer": "Fuad", "notes": "OK",
+        }).status_code, 201)
+        r_bot = self.client.post(f"/api/episodes/{self.job_id}/approvals", json={
+            "gate": "publication", "decision": "APPROVED", "reviewer": "ai_agent", "notes": "Auto",
+        })
+        self.assertIn(r_bot.status_code, (400, 403))
+
+        # 2. Valid human approval binds exact MP4 SHA-256
+        self.assertEqual(self.client.post(f"/api/episodes/{self.job_id}/approvals", json={
+            "gate": "publication", "decision": "APPROVED", "reviewer": "Fuad", "notes": "OK",
+        }).status_code, 201)
+
+        # 3. Automated reviewer MUST also be rejected at dispatch
+        r_bot_disp = self.client.post("/api/distribution/dispatch", json={
+            "job_id": self.job_id, "reviewer": "system", "mode": "MANUAL", "platforms": ["youtube_shorts"],
+        })
+        self.assertEqual(r_bot_disp.status_code, 403)
+
+        # 3. Corrupting film.mp4 (missing moov atom) fails ffprobe AND fails fail-closed hash check (403)
+        corrupted = self.jobs / self.job_id / "film.mp4"
+        corrupted.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"CORRUPTED" * 20)
+        probe = probe_video_media(corrupted)
+        self.assertIn("probe_error", probe)
+        r_corrupt = self.client.post("/api/distribution/dispatch", json={
+            "job_id": self.job_id,
+            "reviewer": "Fuad",
+            "mode": "MANUAL",
+            "platforms": ["youtube_shorts"],
+        })
+        self.assertEqual(r_corrupt.status_code, 403)
+        self.assertIn("mismatch", str(r_corrupt.get_json().get("error", "")).lower())
 
 
 if __name__ == "__main__":

@@ -1381,6 +1381,17 @@ class TopicRadarManager:
                     details={"batch_id": batch_id, "refresh_request_id": req_id, "overall_score": item["overall_score"]},
                 )
 
+        all_live_failed = bool(
+            live_discovery
+            and source_status_by_cat
+            and all(
+                bool(cat_st) and all(str(v.get("status") or "").upper() == "ERROR" for v in cat_st.values() if isinstance(v, dict))
+                for cat_st in source_status_by_cat.values()
+                if isinstance(cat_st, dict)
+            )
+        )
+        error_msg = ""
+        status_msg = ""
         if created_items:
             final_status = "SUCCESS"
             provider_lbl = (
@@ -1388,9 +1399,14 @@ class TopicRadarManager:
                 if (live_discovery and fallback_used)
                 else ("live_discovery" if live_discovery else "curated_reserve")
             )
+        elif all_live_failed and total_candidates_seen == 0:
+            final_status = "ERROR"
+            provider_lbl = "live_discovery"
+            error_msg = "All live discovery sources failed or timed out; no external topics could be retrieved."
         else:
             final_status = "NO_NEW_QUALIFIED_TOPICS"
             provider_lbl = "live_discovery" if live_discovery else "curated_reserve"
+            status_msg = "No new qualifying non-duplicate topics were available from discovery sources."
 
         self.db.update_topic_refresh_request(
             req_id,
@@ -1400,6 +1416,7 @@ class TopicRadarManager:
             candidates_discovered=total_candidates_seen,
             duplicates_filtered=duplicates_filtered,
             saved_count=len(created_items),
+            error_details=error_msg or None,
         )
 
         return {
@@ -1412,8 +1429,13 @@ class TopicRadarManager:
             "categories_refreshed": cats,
             "archived_previous_count": archived_count,
             "candidates_discovered": total_candidates_seen,
+            "discovered_count": total_candidates_seen,
             "duplicates_filtered": duplicates_filtered,
+            "dedup_rejected_count": duplicates_filtered,
             "generated_count": len(created_items),
+            "selected_count": len(created_items),
+            "message": status_msg or error_msg,
+            "error_message": error_msg or None,
             "source_status": source_status_by_cat,
             "suggestions": created_items,
             "trend_signal_note": (
