@@ -751,7 +751,8 @@ def api_providers_health():
 def api_episode_checkpoints(job_id: str):
     """Return persistent per-stage checkpoint & recovery states for a job."""
     from core.checkpoint_store import CheckpointStore
-    store = CheckpointStore()
+    db = _db()
+    store = CheckpointStore(db_path=db.db_path if db is not None else None)
     return jsonify({
         "job_id": job_id,
         "checkpoints": store.list_job_checkpoints(job_id),

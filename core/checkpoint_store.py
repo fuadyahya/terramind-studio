@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,7 +74,8 @@ class CheckpointStore:
     """SQLite-backed idempotent stage checkpoint & crash recovery manager."""
 
     def __init__(self, db_path: Path | str | None = None) -> None:
-        default_db = Path(__file__).resolve().parents[1] / "database" / "terramind.db"
+        env_db = str(os.environ.get("TERRAMIND_DB_PATH") or "").strip()
+        default_db = Path(env_db) if env_db else (Path(__file__).resolve().parents[1] / "database" / "terramind.db")
         self.db_path = Path(db_path) if db_path is not None else default_db
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
