@@ -1,6 +1,7 @@
-/* TerraMind Water 4.0 Evolution — Complete 8-Section Studio UI Controller
- * Sections: Dashboard · Production · Topic Radar · Production Library ·
- *           Publishing Manager · Publication History · Analytics · Settings
+/* TerraMind Studio — Complete 13-Section Operational UI Controller
+ * Sections: Overview · Topic Radar · Daily Queue · Production Monitor · Quality Center ·
+ *           Final Library · Publishing Manager · Pub History · Google Resource Center ·
+ *           Improvement Center · Analytics · System Health · Settings
  * Safety: NEVER auto-publishes; enforces human publication approval gate; never handles OAuth tokens in JS.
  */
 (function () {
@@ -13,7 +14,9 @@
     { id: 'production', label: 'Production Monitor' },
     { id: 'quality_center', label: 'Quality Center' },
     { id: 'library', label: 'Final Library' },
-    { id: 'google_resources', label: 'Google Resource Center' },
+    { id: 'publishing', label: 'Publishing Manager' },
+    { id: 'history', label: 'Pub History' },
+    { id: 'google_resources', label: 'Google Resources' },
     { id: 'improvement', label: 'Improvement Center' },
     { id: 'analytics', label: 'Analytics' },
     { id: 'system_health', label: 'System Health' },
@@ -70,6 +73,15 @@
         `<button type="button" class="tm-nav-btn${s.id === state.activeSection ? ' active' : ''}" data-section="${s.id}" role="tab">${esc(s.label)}</button>`
     ).join('')}</div>`;
     header.insertAdjacentElement('afterend', nav);
+    const syncTopOffset = () => {
+      nav.style.setProperty('--tm-topbar-h', `${header.offsetHeight || 57}px`);
+    };
+    syncTopOffset();
+    if (typeof ResizeObserver === 'function') {
+      new ResizeObserver(syncTopOffset).observe(header);
+    } else {
+      window.addEventListener('resize', syncTopOffset);
+    }
 
     const root = document.createElement('section');
     root.id = 'tm-evo-root';
@@ -107,23 +119,29 @@
     }
     renderActiveSection();
   }
+  window.switchStudioSection = switchSection;
 
   async function renderActiveSection() {
     const root = document.getElementById('tm-evo-root');
     if (!root) return;
-    root.innerHTML = '<div class="tm-card"><p class="muted">Loading workspace…</p></div>';
-    if (state.activeSection === 'dashboard') return renderDashboard(root);
-    if (state.activeSection === 'radar') return renderRadar(root);
-    if (state.activeSection === 'daily_queue') return renderDailyQueue(root);
-    if (state.activeSection === 'quality_center') return renderQualityCenter(root);
-    if (state.activeSection === 'library') return renderLibrary(root);
-    if (state.activeSection === 'google_resources') return renderGoogleResources(root);
-    if (state.activeSection === 'improvement') return renderImprovementCenter(root);
-    if (state.activeSection === 'publishing') return renderPublishing(root);
-    if (state.activeSection === 'history') return renderHistory(root);
-    if (state.activeSection === 'analytics') return renderAnalytics(root);
-    if (state.activeSection === 'system_health') return renderSystemHealth(root);
-    if (state.activeSection === 'settings') return renderSettings(root);
+    root.setAttribute('aria-busy', 'true');
+    root.innerHTML = `<div class="tm-notice" role="status" aria-live="polite">Loading <strong>${esc((SECTIONS.find((s) => s.id === state.activeSection) || {}).label || state.activeSection)}</strong>…</div>`;
+    try {
+      if (state.activeSection === 'dashboard') return await renderDashboard(root);
+      if (state.activeSection === 'radar') return await renderRadar(root);
+      if (state.activeSection === 'daily_queue') return await renderDailyQueue(root);
+      if (state.activeSection === 'quality_center') return await renderQualityCenter(root);
+      if (state.activeSection === 'library') return await renderLibrary(root);
+      if (state.activeSection === 'google_resources') return await renderGoogleResources(root);
+      if (state.activeSection === 'improvement') return await renderImprovementCenter(root);
+      if (state.activeSection === 'publishing') return await renderPublishing(root);
+      if (state.activeSection === 'history') return await renderHistory(root);
+      if (state.activeSection === 'analytics') return await renderAnalytics(root);
+      if (state.activeSection === 'system_health') return await renderSystemHealth(root);
+      if (state.activeSection === 'settings') return await renderSettings(root);
+    } finally {
+      root.setAttribute('aria-busy', 'false');
+    }
   }
 
   // ------------------------------------------------------------------
@@ -460,6 +478,7 @@
 
     root.querySelectorAll('[data-rstatus]').forEach((btn) => {
       btn.onclick = async () => {
+        if (btn.dataset.rstatus === 'REJECTED' && !window.confirm('Reject this topic suggestion so it is excluded from active Radar cards?')) return;
         btn.disabled = true;
         await apiJson(`api/radar/suggestions/${encodeURIComponent(btn.dataset.sid)}/status`, {
           method: 'POST',
@@ -946,10 +965,19 @@
     root.querySelector('#tm-h-plat').onchange = (e) => { state.historyPlatform = e.target.value; renderHistory(root); };
     root.querySelector('#tm-h-st').onchange = (e) => { state.historyStatus = e.target.value; renderHistory(root); };
     root.querySelectorAll('[data-cancel]').forEach((b) => {
-      b.onclick = async () => { await apiJson(`api/distribution/jobs/${encodeURIComponent(b.dataset.cancel)}/cancel`, { method: 'POST' }); renderHistory(root); };
+      b.onclick = async () => {
+        if (!window.confirm(`Cancel scheduled publication job ${b.dataset.cancel}?`)) return;
+        await apiJson(`api/distribution/jobs/${encodeURIComponent(b.dataset.cancel)}/cancel`, { method: 'POST' });
+        renderHistory(root);
+      };
     });
     root.querySelectorAll('[data-retry]').forEach((b) => {
-      b.onclick = async () => { b.disabled = true; await apiJson(`api/distribution/jobs/${encodeURIComponent(b.dataset.retry)}/retry`, { method: 'POST' }); renderHistory(root); };
+      b.onclick = async () => {
+        if (!window.confirm(`Retry publication job ${b.dataset.retry}?`)) return;
+        b.disabled = true;
+        await apiJson(`api/distribution/jobs/${encodeURIComponent(b.dataset.retry)}/retry`, { method: 'POST' });
+        renderHistory(root);
+      };
     });
     root.querySelectorAll('[data-manconfirm]').forEach((b) => {
       b.onclick = async () => {
@@ -1087,6 +1115,7 @@
     });
     root.querySelectorAll('[data-disc]').forEach((b) => {
       b.onclick = async () => {
+        if (!window.confirm(`Disconnect OAuth account for ${b.dataset.disc}?`)) return;
         await apiJson(`api/distribution/accounts/${encodeURIComponent(b.dataset.disc)}/disconnect`, { method: 'POST' });
         renderSettings(root);
       };
@@ -1187,6 +1216,7 @@
     };
     root.querySelectorAll('[data-dq-cancel]').forEach((b) => {
       b.onclick = async () => {
+        if (!window.confirm(`Cancel Daily Queue slot ${b.dataset.dqCancel}? Empty slots are never filled automatically without human approval.`)) return;
         await apiJson(`api/studio/daily-queue/${encodeURIComponent(b.dataset.dqCancel)}/cancel`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
         renderDailyQueue(root);
       };
@@ -1467,6 +1497,7 @@
 
     root.querySelectorAll('[data-rollback]').forEach((b) => {
       b.onclick = async () => {
+        if (!window.confirm(`Roll back active studio baseline to ${b.dataset.rollback}?`)) return;
         await apiJson('api/studio/improvement/rollback', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ target_version_id: b.dataset.rollback, reason: 'Operator rollback from Improvement Center' }),
@@ -1488,30 +1519,82 @@
     const d = res.data;
     const h = d.host_resources || {};
     const sv = d.services || {};
+    const ph = d.provider_health || {};
+    const ap = d.active_production;
+    const recJobs = d.recoverable_jobs || [];
     root.innerHTML = `
       <div class="tm-section-head">
         <div>
-          <span class="eyebrow">Localhost Infrastructure &amp; Reliability</span>
+          <span class="eyebrow">Localhost Infrastructure, Monitoring &amp; Recovery</span>
           <h1>System Health · ${badge(d.status, d.status === 'HEALTHY' ? 'ok' : 'warn')}</h1>
         </div>
         <div class="tm-pill-row">
+          <button type="button" class="ghost" id="tm-sys-recover">Scan &amp; Recover Interrupted Jobs</button>
           <button type="button" class="ghost" data-go="publishing">Publishing Manager</button>
-          <button type="button" class="ghost" data-go="history">Publication History</button>
+          <button type="button" class="ghost" data-go="history">Pub History</button>
         </div>
       </div>
+      <div id="tm-sys-msg"></div>
       <div class="tm-kpi-grid">
-        <div class="tm-kpi"><div class="tm-kpi-label">CPU Cores / Load</div><div class="tm-kpi-val">${esc(h.cpu_cores)}</div><div class="tm-kpi-sub">1m load: ${esc(h.load_avg_1m)}</div></div>
-        <div class="tm-kpi"><div class="tm-kpi-label">Available RAM</div><div class="tm-kpi-val">${esc(h.ram_available_mb)} MB</div><div class="tm-kpi-sub">of ${esc(h.ram_total_mb)} MB (${esc(h.ram_used_pct)}% used)</div></div>
-        <div class="tm-kpi"><div class="tm-kpi-label">Free Disk</div><div class="tm-kpi-val">${esc(h.disk_free_gb)} GB</div><div class="tm-kpi-sub">Pressure: ${esc(h.resource_pressure)}</div></div>
+        <div class="tm-kpi"><div class="tm-kpi-label">CPU Utilization</div><div class="tm-kpi-val">${h.cpu_utilization_pct != null ? `${esc(h.cpu_utilization_pct)}%` : '—'}</div><div class="tm-kpi-sub">${esc(h.cpu_cores)} cores · 1m load: ${esc(h.load_avg_1m)}</div></div>
+        <div class="tm-kpi"><div class="tm-kpi-label">RAM Utilization</div><div class="tm-kpi-val">${h.ram_used_pct != null ? `${esc(h.ram_used_pct)}%` : '—'}</div><div class="tm-kpi-sub">${esc(h.ram_available_mb)} MB free / ${esc(h.ram_total_mb)} MB</div></div>
+        <div class="tm-kpi"><div class="tm-kpi-label">Disk Usage</div><div class="tm-kpi-val">${h.disk_used_pct != null ? `${esc(h.disk_used_pct)}%` : `${esc(h.disk_free_gb)} GB`}</div><div class="tm-kpi-sub">${esc(h.disk_free_gb)} GB free / ${esc(h.disk_total_gb)} GB (${esc(h.resource_pressure)})</div></div>
         <div class="tm-kpi"><div class="tm-kpi-label">SQLite Integrity</div><div class="tm-kpi-val">${esc((sv.sqlite || {}).integrity)}</div><div class="tm-kpi-sub">${esc((sv.sqlite || {}).backups_count || 0)} verified backup(s)</div></div>
       </div>
+      <div class="tm-grid-2">
+        <div class="tm-card">
+          <h2><span>Active Production &amp; Queue Status</span></h2>
+          ${ap ? `
+            <div class="detail"><strong>Running Job:</strong> <code>${esc(ap.job_id)}</code> — ${esc(ap.topic || '')}</div>
+            <div class="detail" style="margin-top:4px">Current Stage: <strong>${esc(ap.current_stage || 'starting')}</strong> · Progress: <strong>${esc((ap.progress || {}).stages_completed || 0)} / ${esc((ap.progress || {}).stages_total || 12)}</strong></div>
+            <div class="detail" style="margin-top:4px">Estimated Completion: <strong>${esc((ap.progress || {}).eta_display || 'ETA unavailable')}</strong></div>
+          ` : `<div class="detail">No active render running (slot available · max 1 concurrent render enforced). Daily Queue carryover: <strong>${esc((d.daily_board_summary || {}).carryover_count || 0)}</strong>.</div>`}
+        </div>
+        <div class="tm-card">
+          <h2><span>Provider Health, Fallback &amp; Local Binaries</span></h2>
+          <div class="detail">Fallback Chain: <code>${esc((ph.provider_order || []).join(' → ') || 'gemini → groq → openai → ollama')}</code> · Failovers: <strong>${esc(ph.total_failovers || 0)}</strong> ${ph.local_fallback_active ? badge('LOCAL FALLBACK ACTIVE', 'warn') : ''}</div>
+          <div class="detail" style="margin-top:6px">Ollama: ${badge((sv.ollama || {}).available ? 'ONLINE' : 'OFFLINE', (sv.ollama || {}).available ? 'ok' : 'err')} Models: <code>${esc(((sv.ollama || {}).models || []).join(', ') || 'none')}</code></div>
+          <div class="detail" style="margin-top:6px">Pocket TTS: ${badge((sv.pocket_tts || {}).available ? 'READY' : 'MISSING', (sv.pocket_tts || {}).available ? 'ok' : 'err')} · FFmpeg: ${badge((sv.ffmpeg || {}).available ? 'READY' : 'MISSING', (sv.ffmpeg || {}).available ? 'ok' : 'err')} · FFprobe: ${badge((sv.ffprobe || {}).available ? 'READY' : 'MISSING', (sv.ffprobe || {}).available ? 'ok' : 'err')}</div>
+          <div class="detail" style="margin-top:6px">Recommended Ollama Concurrency: <strong>${esc(h.recommended_ollama_concurrency)}</strong> · Max Active Renders: <strong>${esc(h.max_active_renders)}</strong></div>
+        </div>
+      </div>
       <div class="tm-card">
-        <h2><span>Local Production Dependencies</span></h2>
-        <div class="detail">Ollama: ${badge((sv.ollama || {}).available ? 'ONLINE' : 'OFFLINE', (sv.ollama || {}).available ? 'ok' : 'err')} Models: <code>${esc(((sv.ollama || {}).models || []).join(', ') || 'none')}</code></div>
-        <div class="detail" style="margin-top:6px">Pocket TTS: ${badge((sv.pocket_tts || {}).available ? 'READY' : 'MISSING', (sv.pocket_tts || {}).available ? 'ok' : 'err')} · FFmpeg: ${badge((sv.ffmpeg || {}).available ? 'READY' : 'MISSING', (sv.ffmpeg || {}).available ? 'ok' : 'err')} · FFprobe: ${badge((sv.ffprobe || {}).available ? 'READY' : 'MISSING', (sv.ffprobe || {}).available ? 'ok' : 'err')}</div>
-        <div class="detail" style="margin-top:6px">Recommended Ollama Concurrency: <strong>${esc(h.recommended_ollama_concurrency)}</strong> · Max Active Renders: <strong>${esc(h.max_active_renders)}</strong> · Suspend Nonessential Experiments: <strong>${h.suspend_nonessential_experiments ? 'Yes' : 'No'}</strong></div>
+        <h2><span>Failed &amp; Recoverable Jobs (${esc(d.recoverable_jobs_count || 0)})</span></h2>
+        ${recJobs.length ? `
+          <table class="tm-table">
+            <thead><tr><th>Job ID</th><th>Topic</th><th>Status</th><th>Stopped Stage</th><th>Action</th></tr></thead>
+            <tbody>
+              ${recJobs.map((j) => `<tr>
+                <td><code>${esc(j.job_id)}</code></td>
+                <td>${esc(j.topic || '')}</td>
+                <td>${badge(j.status, j.status === 'FAILED' ? 'err' : 'warn')}</td>
+                <td><code>${esc(j.stopped_at_stage || '—')}</code></td>
+                <td><button type="button" class="ghost tm-btn-sm" data-sys-open="${esc(j.job_id)}">Inspect &amp; Recover →</button></td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        ` : '<p class="detail">Zero failed or interrupted jobs awaiting recovery.</p>'}
       </div>`;
     root.querySelectorAll('[data-go]').forEach((el) => { el.onclick = () => switchSection(el.dataset.go); });
+    const recScanBtn = root.querySelector('#tm-sys-recover');
+    if (recScanBtn) {
+      recScanBtn.onclick = async () => {
+        recScanBtn.disabled = true;
+        const r = await apiJson('api/episodes/recover-restart', { method: 'POST' });
+        const msgBox = root.querySelector('#tm-sys-msg');
+        if (msgBox) {
+          msgBox.innerHTML = `<div class="tm-notice">Recovery scan finished: <strong>${esc(r.data.recovered_disk_count || 0)}</strong> disk job(s), <strong>${esc((r.data.recovered_queue || {}).recovered_count || 0)}</strong> queue item(s), and <strong>${esc(r.data.recovered_checkpoints_count || 0)}</strong> checkpoint(s) normalized safely.</div>`;
+        }
+        recScanBtn.disabled = false;
+      };
+    }
+    root.querySelectorAll('[data-sys-open]').forEach((b) => {
+      b.onclick = () => {
+        switchSection('production');
+        const link = document.querySelector(`#history a[data-job="${CSS.escape(b.dataset.sysOpen)}"]`);
+        if (link) link.click();
+      };
+    });
   }
 
   if (document.readyState === 'loading') {

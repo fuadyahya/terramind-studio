@@ -292,6 +292,39 @@ def format_reset_display(
     }
 
 
+def _sample_cpu_utilization_pct() -> float | None:
+    """Measure real Linux CPU utilization from /proc/stat jiffies (20ms delta), never fabricated."""
+    stat_path = Path("/proc/stat")
+    if not stat_path.is_file():
+        return None
+    try:
+        import time as _time
+
+        def _read_cpu_times() -> tuple[int, int] | None:
+            first = stat_path.read_text(encoding="utf-8", errors="ignore").splitlines()[0]
+            parts = first.split()
+            if len(parts) < 5 or parts[0] != "cpu":
+                return None
+            nums = [int(x) for x in parts[1:]]
+            idle = nums[3] + (nums[4] if len(nums) > 4 else 0)
+            return sum(nums), idle
+
+        t1 = _read_cpu_times()
+        if t1 is None:
+            return None
+        _time.sleep(0.02)
+        t2 = _read_cpu_times()
+        if t2 is None:
+            return None
+        total_d = t2[0] - t1[0]
+        idle_d = t2[1] - t1[1]
+        if total_d <= 0:
+            return 0.0
+        return round(max(0.0, min(100.0, (1.0 - (idle_d / total_d)) * 100.0)), 1)
+    except Exception:
+        return None
+
+
 def read_local_host_resources(root_path: Path | str = "/home/fuadyahya") -> dict[str, Any]:
     """Read real local CPU, RAM, and disk metrics using stdlib only (no psutil required)."""
     cpu_count = os.cpu_count() or 1
@@ -300,6 +333,9 @@ def read_local_host_resources(root_path: Path | str = "/home/fuadyahya") -> dict
         load_1m = round(os.getloadavg()[0], 2)
     except OSError:
         load_1m = None
+    cpu_util_pct = _sample_cpu_utilization_pct()
+    if cpu_util_pct is None and load_1m is not None and cpu_count > 0:
+        cpu_util_pct = round(min(100.0, max(0.0, (load_1m / cpu_count) * 100.0)), 1)
 
     mem_total_mb = None
     mem_avail_mb = None
@@ -322,10 +358,15 @@ def read_local_host_resources(root_path: Path | str = "/home/fuadyahya") -> dict
 
     disk_free_gb = None
     disk_total_gb = None
+    disk_used_gb = None
+    disk_used_pct = None
     try:
         st = os.statvfs(str(root_path))
         disk_total_gb = round((st.f_blocks * st.f_frsize) / (1024 ** 3), 2)
         disk_free_gb = round((st.f_bavail * st.f_frsize) / (1024 ** 3), 2)
+        if disk_total_gb and disk_total_gb > 0 and disk_free_gb is not None:
+            disk_used_gb = round(max(0.0, disk_total_gb - disk_free_gb), 2)
+            disk_used_pct = round(max(0.0, min(100.0, (disk_used_gb / disk_total_gb) * 100.0)), 1)
     except OSError:
         pass
 
@@ -338,11 +379,14 @@ def read_local_host_resources(root_path: Path | str = "/home/fuadyahya") -> dict
     return {
         "cpu_cores": cpu_count,
         "load_avg_1m": load_1m,
+        "cpu_utilization_pct": cpu_util_pct,
         "ram_total_mb": mem_total_mb,
         "ram_available_mb": mem_avail_mb,
         "ram_used_pct": mem_used_pct,
         "disk_total_gb": disk_total_gb,
+        "disk_used_gb": disk_used_gb,
         "disk_free_gb": disk_free_gb,
+        "disk_used_pct": disk_used_pct,
         "resource_pressure": pressure,
         "max_active_renders": 1,
         "recommended_ollama_concurrency": 1 if (mem_avail_mb is not None and mem_avail_mb < 4500.0) else 2,

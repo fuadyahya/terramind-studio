@@ -249,7 +249,8 @@ def test_manual_script_mode_bypasses_scriptwriter_and_fact_checker_while_coordin
          patch.object(pipeline_mod.VoiceDirector, "execute", _spy("voice_director", orig_vd)), \
          patch("production.water.pipeline.water_render.build", _fake_render_build), \
          patch("production.water.pipeline.technical_validator.validate_technical_quality", side_effect=_passing_tech_qa) as tech_spy, \
-         patch("production.water.pipeline.creative_validator.validate_creative_quality", _passing_creative_qa):
+         patch("production.water.pipeline.creative_validator.validate_creative_quality", _passing_creative_qa), \
+         patch("production.water.semantic.pipeline_bridge.run_production_semantic_qa", return_value={"standard": "UniversalSemanticQA-1.0", "status": "PASSED", "overall_score_out_of_5": 5.0, "blocking_defect_count": 0, "human_review_required": False}):
         result = pipeline.run("Why Do Desert Mirages Look Like Water?")
 
     assert result["status"] == "VERIFIED"
@@ -335,7 +336,8 @@ def test_ai_script_mode_records_ai_metadata_and_runs_normal_editorial_workflow(t
     )
     with patch("production.water.pipeline.water_render.build", _fake_render_build), \
          patch("production.water.pipeline.technical_validator.validate_technical_quality", _passing_tech_qa), \
-         patch("production.water.pipeline.creative_validator.validate_creative_quality", _passing_creative_qa):
+         patch("production.water.pipeline.creative_validator.validate_creative_quality", _passing_creative_qa), \
+         patch("production.water.semantic.pipeline_bridge.run_production_semantic_qa", return_value={"standard": "UniversalSemanticQA-1.0", "status": "PASSED", "overall_score_out_of_5": 5.0, "blocking_defect_count": 0, "human_review_required": False}):
         res = pipeline.run("Why is the night sky dark?")
 
     assert res["status"] == "VERIFIED"

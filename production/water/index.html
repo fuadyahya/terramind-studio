@@ -50,7 +50,7 @@ header.topbar{
 #provline{
   font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;
   color:var(--text-2);background:var(--surface);border:1px solid var(--border);
-  padding:6px 12px;border-radius:999px;
+  padding:6px 12px;border-radius:14px;max-width:100%;overflow-wrap:anywhere;
 }
 
 main{max-width:1360px;margin:0 auto;padding:26px 28px 48px}
@@ -67,8 +67,8 @@ h2{color:var(--text-2);font:600 12.5px/1.3 -apple-system,BlinkMacSystemFont,"Seg
 h3{color:var(--text);font:600 13.5px/1.35 system-ui,sans-serif;margin:16px 0 8px}
 small{color:var(--muted);font:12px ui-monospace,monospace}
 p{margin:0 0 10px}
-.muted{color:var(--muted);font-size:13px}
-.detail{color:var(--text-2);font-size:12.5px;line-height:1.45}
+.muted{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.detail{color:var(--text-2);font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
 
 /* Cards & surfaces */
 .card{
@@ -111,6 +111,7 @@ button{
 }
 button:hover:not(:disabled){filter:brightness(1.06)}
 button:active:not(:disabled){transform:translateY(1px)}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
 button:disabled{opacity:.42;cursor:not-allowed}
 button.ghost,a.ghost{
   background:var(--surface-2);color:var(--text-2);
@@ -133,11 +134,13 @@ button.reject:hover:not(:disabled){background:rgba(248,113,113,.22)}
 
 /* Studio workspace layout */
 .workspace{display:grid;grid-template-columns:minmax(330px,420px) minmax(0,1fr);gap:24px;align-items:start}
-@media(max-width:980px){.workspace{grid-template-columns:1fr}}
+.workspace>*{min-width:0;max-width:100%}
+@media(max-width:980px){.workspace{grid-template-columns:minmax(0,1fr)}}
 
 /* Screening stage: video + summary side by side when space permits */
 .stage-top{display:grid;grid-template-columns:minmax(250px,330px) minmax(0,1fr);gap:22px;align-items:start}
-@media(max-width:1180px){.stage-top{grid-template-columns:1fr}}
+.stage-top>*{min-width:0;max-width:100%}
+@media(max-width:1180px){.stage-top{grid-template-columns:minmax(0,1fr)}}
 .cinema-frame{
   background:radial-gradient(circle at 50% 20%,#162432 0%,#090e14 85%);
   border:1px solid var(--border);border-radius:14px;padding:14px;
@@ -162,8 +165,11 @@ video{
 .chip.PASSED,.chip.PASS,.chip.APPROVED,.chip.VERIFIED,.chip.PUBLICATION_APPROVED,.chip.CREATIVE_REVIEW_APPROVED,.chip.LIVE{
   color:var(--green);border-color:rgba(74,222,128,.45);background:var(--green-dim);
 }
-.chip.FAILED,.chip.FAIL,.chip.REJECTED,.chip.QUALITY_REJECTED,.chip.PUBLICATION_REJECTED,.chip.CREATIVE_REVIEW_REJECTED,.chip.BLOCKED_CREATIVE_QA_FAILED{
+.chip.FAILED,.chip.FAIL,.chip.REJECTED,.chip.QUALITY_REJECTED,.chip.PUBLICATION_REJECTED,.chip.CREATIVE_REVIEW_REJECTED,.chip.BLOCKED_CREATIVE_QA_FAILED,.chip.APPROVAL_INVALIDATED_ARTIFACT_CHANGED{
   color:var(--red);border-color:rgba(248,113,113,.45);background:var(--red-dim);
+}
+.chip.CANCELLED{
+  color:var(--muted);border-color:var(--border);background:var(--surface-3);
 }
 .chip.PENDING,.chip.NOT_RUN,.chip.PENDING_HUMAN_REVIEW,.chip.DEMO{
   color:var(--gold);border-color:rgba(251,191,36,.45);background:var(--gold-dim);
@@ -191,34 +197,37 @@ video{
 }
 .stage:last-child{border-bottom:0}
 .ep-item{
-  display:grid;grid-template-columns:1fr auto;gap:8px;
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;
   padding:12px;margin-bottom:8px;border-radius:10px;
   background:var(--surface-3);border:1px solid var(--border-soft);
   transition:border-color .15s,background .15s;
 }
+.ep-item>div{min-width:0}
 .ep-item:hover{border-color:#344b60;background:#141e28}
 .ep-item.selected{border-color:var(--teal);background:#12222c}
-.ep-title{font-weight:600;color:var(--text);font-size:14px;display:inline-block;margin-bottom:4px}
+.ep-title{font-weight:600;color:var(--text);font-size:14px;display:inline-block;margin-bottom:4px;overflow-wrap:anywhere}
 .ep-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px}
 
 /* Banners & Alerts */
-.err{border:1px solid rgba(248,113,113,.55);background:#2a1417;color:#fecaca;padding:14px;border-radius:10px;white-space:pre-wrap;font-size:13.5px;margin-bottom:14px}
+.err{border:1px solid rgba(248,113,113,.55);background:#2a1417;color:#fecaca;padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:13.5px;margin-bottom:14px}
 .banner{border:1px solid var(--border);background:var(--surface-3);border-radius:10px;padding:13px 15px;margin-bottom:12px;font-size:13.5px}
 .banner.PASS,.banner.PASSED{border-color:rgba(74,222,128,.45);background:rgba(20,56,34,.45)}
 .banner.FAIL,.banner.FAILED{border-color:rgba(248,113,113,.45);background:rgba(66,22,26,.55)}
 .banner.NOT_RUN,.banner.PENDING,.banner.PENDING_HUMAN_REVIEW{border-color:rgba(251,191,36,.45);background:rgba(56,43,14,.42)}
 
 /* Key-value grids & progressive disclosure */
-.kv{display:grid;grid-template-columns:138px 1fr;gap:6px 14px;font-size:13px;line-height:1.45}
+.kv{display:grid;grid-template-columns:138px minmax(0,1fr);gap:6px 14px;font-size:13px;line-height:1.45}
+.kv>*{min-width:0;overflow-wrap:anywhere}
 .kv b{color:var(--muted);font-weight:500}
-.rec{display:grid;grid-template-columns:120px 1fr;gap:5px 12px;margin:8px 0 0;font:12px/1.45 ui-monospace,monospace}
+.rec{display:grid;grid-template-columns:120px minmax(0,1fr);gap:5px 12px;margin:8px 0 0;font:12px/1.45 ui-monospace,monospace}
+.rec>*{min-width:0;overflow-wrap:anywhere}
 .rec b{color:var(--muted);font-weight:500}
 .why{margin:8px 0 0;padding-left:18px;font-size:12.5px}
 .why li{margin:2px 0;color:var(--gold)}
 
 details.section{
   border:1px solid var(--border-soft);background:var(--surface-3);
-  border-radius:10px;margin-top:12px;overflow:hidden;
+  border-radius:10px;margin-top:12px;overflow:hidden;max-width:100%;
 }
 details.section summary{
   list-style:none;cursor:pointer;padding:12px 15px;
@@ -226,21 +235,24 @@ details.section summary{
   display:flex;align-items:center;justify-content:space-between;gap:10px;
   user-select:none;background:rgba(255,255,255,.015);
 }
+details.section summary>span:first-child{min-width:0;overflow-wrap:anywhere}
+details.section summary .chip{flex-shrink:0}
 details.section summary::-webkit-details-marker{display:none}
-details.section summary::after{content:"▸";color:var(--muted);transition:transform .15s}
+details.section summary::after{content:"▸";color:var(--muted);transition:transform .15s;flex-shrink:0}
 details.section[open] summary::after{transform:rotate(90deg);color:var(--teal)}
-details.section .sec-body{padding:12px 15px 15px;border-top:1px solid var(--border-soft)}
+details.section .sec-body{padding:12px 15px 15px;border-top:1px solid var(--border-soft);overflow-x:auto;max-width:100%}
 
 /* Tables & inspector */
+#insp{max-width:100%;overflow-x:auto}
 table.sb,table.dim{width:100%;border-collapse:collapse;font-size:13px}
-table.sb td,table.sb th,table.dim td,table.dim th{border-bottom:1px solid var(--border-soft);padding:8px 8px;text-align:left;vertical-align:top}
+table.sb td,table.sb th,table.dim td,table.dim th{border-bottom:1px solid var(--border-soft);padding:8px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}
 table.sb th,table.dim th{color:var(--muted);font-size:11px;letter-spacing:1px;text-transform:uppercase;font-weight:600}
 table.dim code{font:12px ui-monospace,monospace;color:var(--text-2)}
 
 .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}
 pre.insp{
   background:var(--surface-3);border:1px solid var(--border);
-  padding:14px;border-radius:10px;white-space:pre-wrap;
+  padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;
   max-height:420px;overflow:auto;font:12.5px/1.55 ui-monospace,SFMono-Regular,monospace;color:#d6e4f0;
 }
 
@@ -248,9 +260,18 @@ pre.insp{
 .asset-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:7px;text-align:center;font-size:11.5px}
 .asset-card img{width:100%;height:auto;border-radius:5px;display:block;margin-bottom:5px}
 
-.gate{border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:15px;margin-top:12px}
-.hist{font:12px/1.45 ui-monospace,monospace;color:var(--text-2);border-top:1px solid var(--border-soft);padding:8px 0}
+.gate{border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:15px;margin-top:12px;max-width:100%}
+.gate .row>button,.gate .row>a{flex:1 1 auto}
+.hist{font:12px/1.45 ui-monospace,monospace;color:var(--text-2);border-top:1px solid var(--border-soft);padding:8px 0;overflow-wrap:anywhere}
 .fixture-card{margin-top:26px;background:var(--surface);border-style:dashed}
+@media(max-width:640px){
+  .topbar-inner,main,footer{padding-left:14px;padding-right:14px}
+  .card,.composer,.gate{padding:14px}
+  .kv,.rec{grid-template-columns:minmax(0,1fr);gap:2px 0}
+  .kv>span,.rec>span{margin-bottom:6px}
+  .gate .row>button,.gate .row>a{flex:1 1 100%;justify-content:center;text-align:center}
+  .chip{max-width:100%;white-space:normal;word-break:break-word}
+}
 </style>
 </head>
 <body>
@@ -269,13 +290,13 @@ pre.insp{
 <main>
   <!-- New Episode Composer -->
   <section class="card composer">
-    <span class="eyebrow">Universal 2D Motion Studio</span>
+    <span class="eyebrow">Hybrid 2D + Low-Poly 3D Production Studio · 6 Pillars</span>
     <h1>Produce a new episode</h1>
-    <p class="composer-lead">Enter any science, history, technology, psychology, or natural phenomenon topic.
-      TerraMind researches and fact-checks it, writes a grounded script and scene-by-scene motion storyboard,
-      synthesizes narration, renders a clean 720×1280 · 24 fps 2D explainer master, and verifies it against
-      <b>technical QA</b> and the <b>TerraMind V2.1 creative gate</b>.
-      Nothing is published anywhere — preview and human approval only.</p>
+    <p class="composer-lead">Enter any Science, History, Space, Psychology, Phenomena, or Story topic (or pick a vetted candidate from Topic Radar).
+      TerraMind researches and fact-checks scholarly sources, authors a grounded narration and hybrid 70:30 2D + low-poly 3D storyboard,
+      synthesizes Pocket TTS voice takes, encodes a 720×1280 · 24 fps master, and verifies it against
+      <b>Technical QA</b>, <b>Creative QA V2.1/4.0</b>, and <b>Semantic Visual QA</b>.
+      Nothing is published automatically — human screening and gate sign-off are mandatory.</p>
 
     <div class="mode-toggle" role="tablist" aria-label="Script production mode">
       <button type="button" id="mode-ai" class="active" role="tab" aria-selected="true">AI Script Mode</button>
@@ -283,7 +304,7 @@ pre.insp{
     </div>
 
     <div class="row">
-      <input id="topic" type="text" maxlength="200" placeholder="e.g. How Do Semiconductors Control Electricity? or Why Do We Dream?">
+      <input id="topic" type="text" maxlength="200" aria-label="Episode topic" placeholder="e.g. How Do Ocean Currents Regulate Earth's Climate? or How Do Satellites Stay in Orbit?">
       <button id="go" style="flex:0 0 auto">Start production</button>
     </div>
     <div id="pillarhint"></div>
@@ -310,7 +331,7 @@ pre.insp{
         <option value="file">Voice: takes folder (pre-generated)</option>
       </select>
       <label class="chk"><input id="demo" type="checkbox"> Offline demo agents (no LLM calls)</label>
-      <input id="takesdir" type="text" placeholder="takes folder path (only for 'takes folder' mode)" style="display:none;max-width:340px">
+      <input id="takesdir" type="text" aria-label="Pre-generated takes folder path" placeholder="takes folder path (only for 'takes folder' mode)" style="display:none;max-width:340px">
     </div>
   </section>
 
@@ -319,11 +340,11 @@ pre.insp{
     <!-- Left Rail: Pipeline Progress & Episode Library -->
     <aside>
       <h2><span>Pipeline stages</span><small id="jobid"></small></h2>
-      <div class="card" id="stages"><p class="muted">Select an episode below or start a new production.</p></div>
-      <div id="errbox"></div>
+      <div class="card" id="stages" role="status" aria-live="polite"><p class="muted">Select an episode below or start a new production.</p></div>
+      <div id="errbox" role="alert" aria-live="assertive"></div>
 
       <h2><span>Episode library</span></h2>
-      <div class="card" id="history"><p class="muted">none yet</p></div>
+      <div class="card" id="history"><p class="muted">No episodes in this workspace yet. Enter a topic above or open Topic Radar to start.</p></div>
     </aside>
 
     <!-- Right Stage: Screening Player, Review & Artifacts -->
@@ -357,7 +378,9 @@ pre.insp{
           <button class="ghost" data-a="production_report">QA report</button>
           <button class="ghost" data-a="technical_qa">Technical QA</button>
           <button class="ghost" data-a="creative">Creative QA</button>
+          <button class="ghost" data-a="semantic_qa">Semantic QA</button>
           <button class="ghost" data-a="asset_manifest">Assets</button>
+          <button class="ghost" data-a="provenance">Provenance</button>
         </div>
         <div id="insp"><pre class="insp">Select an episode and choose an artifact tab.</pre></div>
       </div>
@@ -441,7 +464,22 @@ async function classifyTopic(){
 function renderStages(job){
   const box=document.getElementById('stages');
   document.getElementById('jobid').textContent=job.job_id||'';
-  box.innerHTML=job.stages.map(st=>`
+  const prog = job.progress || job.summary?.progress || {};
+  const doneCnt = prog.stages_completed ?? (job.stages||[]).filter(s=>s.state==='PASSED'||s.state==='SKIPPED').length;
+  const totCnt = prog.stages_total || (job.stages||[]).length || 12;
+  const pctBar = Math.round((doneCnt / Math.max(1, totCnt)) * 100);
+  const etaText = prog.eta_display || (job.status==='VERIFIED' ? 'Completed' : 'ETA unavailable');
+  const elapsedText = prog.elapsed_seconds != null ? `${prog.elapsed_seconds}s elapsed` : '';
+  const progHeader = `<div style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border-soft)">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12.5px">
+        <span><b>${doneCnt} / ${totCnt}</b> stages complete ${elapsedText?`· ${esc(elapsedText)}`:''}</span>
+        <span class="muted">${esc(etaText)}</span>
+      </div>
+      <div style="height:6px;border-radius:4px;background:var(--surface-3);overflow:hidden;margin-top:6px">
+        <div style="height:100%;width:${pctBar}%;background:${job.status==='FAILED'?'var(--red)':job.status==='CANCELLED'?'var(--muted)':'var(--teal)'};transition:width .25s"></div>
+      </div>
+    </div>`;
+  box.innerHTML=progHeader + job.stages.map(st=>`
     <div class="stage">
       <span class="chip ${st.state}">${st.state}</span>
       <span>${esc(st.label)}<div class="detail">${esc(st.detail||'')}</div></span>
@@ -449,21 +487,58 @@ function renderStages(job){
     </div>`).join('')
     +`<div class="muted" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border-soft)">mode — llm: ${esc(job.mode?.llm||'?')} · voice: ${esc(job.mode?.tts||'?')}${job.mode?.takes_dir?` (${esc(job.mode.takes_dir)})`:''}</div>`;
   const eb=document.getElementById('errbox');
-  if(job.status==='FAILED'&&job.error){
-    const issues=(job.error.issues||[]).map(i=>typeof i==='string'?i:
+  if((job.status==='FAILED'||job.status==='CANCELLED')&&(job.error||job.status==='CANCELLED')){
+    const errObj = job.error || {stage: 'cancelled', type: 'OperatorCancelled', message: 'Job was cancelled by operator. Upstream stage checkpoints remain intact.'};
+    const issues=(errObj.issues||[]).map(i=>typeof i==='string'?i:
       `${i.dimension}: ${(i.reasons||[]).join(' / ')}`).join('\n- ');
-    const outcome = job.summary?.outcome_class || job.outcome_class || 'FAILED';
+    const outcome = job.summary?.outcome_class || job.outcome_class || job.status;
     const canResume = job.summary?.resumable !== false;
-    eb.innerHTML=`<h2 style="color:var(--red)">Failure (${esc(outcome)}) — stage “${esc(job.error.stage)}”</h2>
-      <div class="err"><b>${esc(job.error.type)}</b>: ${esc(job.error.message)}
+    const canCancel = job.status !== 'CANCELLED' && job.summary?.cancellable !== false;
+    eb.innerHTML=`<h2 style="color:${job.status==='CANCELLED'?'var(--text-2)':'var(--red)'}">${job.status==='CANCELLED'?'Job Cancelled':'Failure'} (${esc(outcome)}) — stage “${esc(errObj.stage||'n/a')}”</h2>
+      <div class="${job.status==='CANCELLED'?'banner':'err'}"><b>${esc(errObj.type||job.status)}</b>: ${esc(errObj.message||'')}
       ${issues?'\n\nValidator issues:\n- '+esc(issues):''}</div>
-      ${canResume?`<div style="margin-bottom:14px"><button id="resume-btn" class="ghost">Resume job from last passed stage ↻</button></div>`:''}`;
+      <div class="row" style="margin-bottom:14px;flex-wrap:wrap">
+        ${canResume?`<button type="button" id="resume-btn" class="ghost" style="flex:0 0 auto">Resume from checkpoint ↻</button>`:''}
+        ${canResume?`<button type="button" id="retry-btn" class="ghost" style="flex:0 0 auto">Retry failed stage</button>`:''}
+        ${canCancel?`<button type="button" id="cancel-btn" class="reject" style="flex:0 0 auto">Cancel job ✕</button>`:''}
+      </div>
+      <div id="rec-action-msg" class="detail" style="margin-bottom:12px"></div>`;
+    const rmsg = document.getElementById('rec-action-msg');
     const rbtn=document.getElementById('resume-btn');
     if(rbtn){
       rbtn.onclick=async()=>{
+        if(!window.confirm(`Resume job "${job.job_id}" from its last passed stage checkpoint? Passed upstream artifacts will be reused.`)) return;
         rbtn.disabled=true;
+        if(rmsg) rmsg.textContent='Resuming from last passed checkpoint…';
         const rr=await fetch(`api/episodes/${encodeURIComponent(job.job_id)}/resume`,{method:'POST'});
-        if(rr.ok){startTracking(job.job_id);}else{const bd=await rr.json().catch(()=>({}));alert(bd.error||('HTTP '+rr.status));rbtn.disabled=false;}
+        if(rr.ok){startTracking(job.job_id);loadHistory();}else{const bd=await rr.json().catch(()=>({}));if(rmsg)rmsg.innerHTML=`<span style="color:var(--red)">${esc(bd.error||('HTTP '+rr.status))}</span>`;rbtn.disabled=false;}
+      };
+    }
+    const rtbtn=document.getElementById('retry-btn');
+    if(rtbtn){
+      rtbtn.onclick=async()=>{
+        if(!window.confirm(`Reset failed stage(s) and retry "${job.job_id}"?`)) return;
+        rtbtn.disabled=true;
+        if(rmsg) rmsg.textContent='Resetting failed stage and retrying…';
+        const rr=await fetch(`api/episodes/${encodeURIComponent(job.job_id)}/retry`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason:'Operator retry from Screening Room'})});
+        if(rr.ok){startTracking(job.job_id);loadHistory();}else{const bd=await rr.json().catch(()=>({}));if(rmsg)rmsg.innerHTML=`<span style="color:var(--red)">${esc(bd.error||('HTTP '+rr.status))}</span>`;rtbtn.disabled=false;}
+      };
+    }
+    const cbtn=document.getElementById('cancel-btn');
+    if(cbtn){
+      cbtn.onclick=async()=>{
+        const reason = window.prompt(`Confirm cancelling job "${job.job_id}". Optional reason:`, 'Cancelled by operator during review');
+        if(reason===null) return;
+        cbtn.disabled=true;
+        const rr=await fetch(`api/episodes/${encodeURIComponent(job.job_id)}/cancel`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({reason})});
+        const bd=await rr.json().catch(()=>({}));
+        if(rr.ok){
+          const updated = await (await fetch(`api/episodes/${encodeURIComponent(job.job_id)}`)).json();
+          renderStages(updated);renderReview(job.job_id);loadHistory();
+        }else{
+          if(rmsg)rmsg.innerHTML=`<span style="color:var(--red)">${esc(bd.error||('HTTP '+rr.status))}</span>`;
+          cbtn.disabled=false;
+        }
       };
     }
   } else eb.innerHTML='';
@@ -659,6 +734,9 @@ async function renderReview(jobId){
       <b>source</b><span>${esc(d.episode?.source_provenance||'?')}</span>
       <b>mode</b><span>llm ${esc(d.mode?.llm||'?')} · voice ${esc(d.mode?.tts||'?')} · script <span class="chip ${d.script_source==='manual'?'MANUAL':'PASS'}">${esc(d.script_source||'ai')}</span> (${esc(d.editorial_review_status||'completed')})</span>
       <b>technical QA</b><span>${esc(tq.status||'?')}${tq.checks_passed!=null?` (${tq.checks_passed}/${tq.checks_total})`:''} · ${tq.duration_seconds??'?'}s in ${esc((tq.delivery_window_seconds||[]).join('–'))}s · ${esc((tq.resolution||[]).join('×'))} @ ${esc(tq.fps||'?')} · sync Δ${tq.audio_sync_delta_seconds??'?'}s</span>
+      <b>semantic QA</b><span>${d.semantic_qa?`<span class="chip ${d.semantic_qa.blocking_defect_count===0?'PASS':'FAIL'}">${esc(d.semantic_qa.status)}</span> · score ${esc(d.semantic_qa.overall_score_out_of_5)}/5.0 · blocking defects: ${esc(d.semantic_qa.blocking_defect_count)}`:'not recorded'}${d.visual_mode_ratio?.ratio_2d!=null?` · mix <b>${Math.round(d.visual_mode_ratio.ratio_2d*100)}% 2D / ${Math.round((d.visual_mode_ratio.ratio_3d||0)*100)}% 3D</b>`:''}</span>
+      ${d.post_script_fact_check?`<b>post-script FC</b><span><span class="chip ${d.post_script_fact_check.passed?'PASS':'FAIL'}">${esc(d.post_script_fact_check.status||(d.post_script_fact_check.passed?'PASS':'FAIL'))}</span> · grounded ratio ${esc(d.post_script_fact_check.grounded_claim_ratio??'—')}</span>`:''}
+      ${d.story_qa?`<b>story QA</b><span><span class="chip ${d.story_qa.passed?'PASS':'FAIL'}">${esc(d.story_qa.status||'CHECKED')}</span> · subtype ${esc(d.story_qa.story_subtype||'')} · epistemic ${esc((d.story_qa.epistemic_labels_present||[]).join(', '))}</span>`:''}
       <b>audio engineering</b><span>${tq.audio_engineering?.integrated_lufs!=null?`${tq.audio_engineering.integrated_lufs} LUFS · TP ${tq.audio_engineering.true_peak_dbfs} dBFS`:esc((tq.audio_audit?.warnings||[]).join(' · ')||'no warnings')}</span>
       <b>research</b><span>${esc(rs.status||'?')} · source status ${esc(rs.source_status||'?')} · ${rs.relevant_source_count??rs.retrieved_source_count??0} retrieved/relevant sources · evidence ${esc(rs.source_verification_summary?.evidence_verification||'NOT_ESTABLISHED')}</span>
       <b>fact check</b><span>${esc(fc.verdict||'?')}${fc.insufficient_evidence?' · insufficient evidence (0 claims assessed)':''}${fc.source_review_required?' · human source review required':''}</span>
@@ -666,27 +744,46 @@ async function renderReview(jobId){
     </div>
 
     <div class="gate">
+      ${ap.approval_invalidated?`<div class="err" style="margin-bottom:10px"><b>Approval Invalidated — Artifact Changed After Sign-Off:</b><br>${(ap.invalidation_reasons||[]).map(esc).join('<br>')}</div>`:''}
       <div class="kv">
         <b>approval state</b><span><span class="chip ${ap.approval_status}">${esc(ap.approval_status)}</span> · auto-publish allowed: ${ap.auto_publish_allowed?'YES':'NO'}</span>
         <b>creative_review</b><span>${ap.decisions?.creative_review?.decision?`<span class="chip ${ap.decisions.creative_review.decision}">${esc(ap.decisions.creative_review.decision)}</span> by ${esc(ap.decisions.creative_review.reviewer)}`:'no decision yet'}</span>
         <b>publication</b><span>${ap.decisions?.publication?.decision?`<span class="chip ${ap.decisions.publication.decision}">${esc(ap.decisions.publication.decision)}</span> by ${esc(ap.decisions.publication.reviewer)}`:'no decision yet'}</span>
       </div>
       <div class="row" style="margin-top:12px">
-        <input id="reviewer" type="text" placeholder="Reviewer name (required)" value="${esc(storeGet('tmReviewer'))}">
+        <input id="reviewer" type="text" aria-label="Human reviewer full name" placeholder="Human reviewer name (required — automated/agent names forbidden)" value="${esc(storeGet('tmReviewer'))}">
       </div>
       <div class="row" style="margin-top:8px">
-        <textarea id="notes" placeholder="Review notes — required when rejecting; the creative gate only accepts an approval when all eight dimensions PASSED."></textarea>
+        <textarea id="notes" aria-label="Editorial review notes" placeholder="Review notes — required when rejecting; creative_review must be APPROVED before publication can be approved."></textarea>
       </div>
       <div class="row" style="margin-top:10px">
-        <button class="ok" data-gate="creative_review" data-decision="APPROVED">Approve creative review</button>
+        <button class="ok" data-gate="creative_review" data-decision="APPROVED">1. Approve creative review</button>
         <button class="reject" data-gate="creative_review" data-decision="REJECTED">Reject creative review</button>
-        <button class="ok" data-gate="publication" data-decision="APPROVED">Approve publication</button>
+        <button class="ok" data-gate="publication" data-decision="APPROVED" ${ap.creative_review_approved?'':'disabled title="Approve creative_review first"'}>2. Approve publication</button>
         <button class="reject" data-gate="publication" data-decision="REJECTED">Reject publication</button>
         <a class="ghost" href="api/episodes/${encodeURIComponent(d.job_id)}/download">Download master ↓</a>
       </div>
-      <div id="gate-msg" class="muted" style="margin-top:8px"></div>
+      ${!ap.creative_review_approved?`<div class="muted" style="margin-top:6px">Step 1 required: approve <code>creative_review</code> before unlocking Step 2 (<code>publication</code> approval).</div>`:''}
+      <div id="gate-msg" role="status" aria-live="polite" class="muted" style="margin-top:8px"></div>
       ${history?`<h3>Decision history (append-only)</h3>${history}`:''}
     </div>
+
+    ${(d.workflow_chain||[]).length?`
+    <details class="section">
+      <summary><span>End-to-end human &amp; agent workflow trail (${d.workflow_chain.length} steps)</span><span class="chip ${ap.publication_approved?'PASS':'PENDING'}">${esc(ap.approval_status||'IN_REVIEW')}</span></summary>
+      <div class="sec-body" style="overflow-x:auto">
+        <table class="dim">
+          <tr><th>#</th><th>step &amp; responsible actor</th><th>state</th><th>actions &amp; recovery</th><th>artifact</th></tr>
+          ${d.workflow_chain.map(w=>`<tr>
+            <td>${w.step}</td>
+            <td><b>${esc(w.title)}</b><div class="muted">${esc(w.responsible)} (${esc(w.actor_type)})</div></td>
+            <td><span class="chip ${esc(w.state)}">${esc(w.state)}</span></td>
+            <td><div>${esc((w.available_actions||[]).join(' · '))}</div><div class="muted">Recovery: ${esc(w.recovery_actions||'')}</div></td>
+            <td><code>${esc(w.audit_artifact||'')}</code></td>
+          </tr>`).join('')}
+        </table>
+      </div>
+    </details>`:''}
 
     <details class="section" ${verdict==='FAILED'?'open':''}>
       <summary><span>Creative dimensions (${cq.dimensions_passed??'?'}/${cq.dimensions_total??8})</span><span class="chip ${verdict}">${esc(verdict)}</span></summary>
@@ -702,7 +799,7 @@ async function renderReview(jobId){
         ${d.narration_takes?.length?`<h3>Voice takes (preview)</h3>`+d.narration_takes.map(t=>`
           <div class="row" style="align-items:center;margin-bottom:6px">
             <span class="muted" style="flex:0 0 64px">scene ${t.scene_number}</span>
-            ${t.url?`<audio controls src="${t.url}" style="flex:1 1 180px;height:34px"></audio>`
+            ${t.url?`<audio controls preload="none" src="${t.url}" style="flex:1 1 180px;height:34px"></audio>`
                    :`<span class="muted" style="flex:1">take not available as an artifact</span>`}
             <span class="muted" style="flex:0 0 auto">${t.exists?`${t.size_bytes} B on disk`:'MISSING'}</span>
           </div>`).join(''):''}
@@ -720,7 +817,7 @@ async function renderReview(jobId){
 
     ${(d.asset_manifest?.assets||[]).length?`
     <details class="section">
-      <summary><span>Visual assets (${d.asset_manifest.assets.filter(a=>a.role==='plate').length} scenes)</span></summary>
+      <summary><span>Visual assets &amp; replacement (${d.asset_manifest.assets.filter(a=>a.role==='plate').length} scenes)</span></summary>
       <div class="sec-body">
         <div class="assets-grid">${d.asset_manifest.assets.filter(a=>a.role==='plate').map(a=>{
           const fname=(a.path||'').split('/').pop();
@@ -729,6 +826,17 @@ async function renderReview(jobId){
             <div><b>S${a.scene_number}</b> · ${esc(a.motif_family||'')}</div>
             <div class="muted">${esc(a.motion_directive||'')}</div></div>`;
         }).join('')}</div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border-soft)">
+          <div class="detail" style="margin-bottom:8px"><b>Replace Scene Plate (720×1280 PNG):</b> Atomically validates geometry &amp; SHA-256, updates <code>asset_manifest.json</code>, and invalidates prior approvals until re-reviewed.</div>
+          <div class="row" style="align-items:center">
+            <select id="asset-repl-scene" aria-label="Scene number to replace" style="max-width:160px">
+              ${(d.episode?.scenes||[{scene_number:1},{scene_number:2},{scene_number:3},{scene_number:4},{scene_number:5},{scene_number:6}]).map(sc=>`<option value="${sc.scene_number}">Scene ${sc.scene_number}</option>`).join('')}
+            </select>
+            <input type="file" id="asset-repl-file" accept="image/png" aria-label="Replacement 720x1280 PNG file" style="max-width:300px">
+            <button type="button" class="ghost" id="asset-repl-btn" style="flex:0 0 auto">Replace Plate PNG</button>
+          </div>
+          <div id="asset-repl-msg" class="detail" style="margin-top:6px"></div>
+        </div>
       </div>
     </details>`:''}
 
@@ -773,12 +881,55 @@ async function renderReview(jobId){
       <div class="sec-body">${productionRecord + provenance}</div>
     </details>`;
 
+  const replBtn = document.getElementById('asset-repl-btn');
+  if(replBtn){
+    replBtn.onclick = async () => {
+      const scSel = document.getElementById('asset-repl-scene');
+      const fInp = document.getElementById('asset-repl-file');
+      const rMsg = document.getElementById('asset-repl-msg');
+      const file = fInp?.files?.[0];
+      if(!file){if(rMsg)rMsg.innerHTML='<span style="color:var(--gold)">Choose a 720×1280 PNG file first.</span>';return;}
+      const scNum = Number(scSel?.value||1);
+      if(!window.confirm(`Replace Scene ${scNum} plate with "${file.name}"? Any existing approvals will be invalidated until re-reviewed.`)) return;
+      replBtn.disabled = true;
+      if(rMsg) rMsg.textContent = 'Validating PNG dimensions and updating asset_manifest.json…';
+      try {
+        const b64 = await new Promise((res, rej) => {
+          const fr = new FileReader();
+          fr.onload = () => res(String(fr.result||''));
+          fr.onerror = () => rej(fr.error);
+          fr.readAsDataURL(file);
+        });
+        const rr = await fetch(`api/episodes/${encodeURIComponent(d.job_id)}/assets/replace`, {
+          method: 'POST', headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({scene_number: scNum, role: 'plate', image_base64: b64}),
+        });
+        const bd = await rr.json().catch(()=>({}));
+        if(!rr.ok){
+          if(rMsg) rMsg.innerHTML = `<span style="color:var(--red)">${esc(bd.error||('HTTP '+rr.status))}</span>`;
+        }else{
+          if(rMsg) rMsg.innerHTML = `<span style="color:var(--green)">Replaced ${esc(bd.asset_id)} (sha256 ${esc((bd.sha256||'').slice(0,12))}…).</span>`;
+          setTimeout(()=>renderReview(d.job_id), 600);
+          loadHistory();
+        }
+      } catch(err) {
+        if(rMsg) rMsg.innerHTML = `<span style="color:var(--red)">Upload failed: ${esc(err)}</span>`;
+      }
+      replBtn.disabled = false;
+    };
+  }
+
   box.querySelectorAll('button[data-gate]').forEach(btn=>{
     btn.onclick=async()=>{
       const reviewer=document.getElementById('reviewer').value.trim();
       const notes=document.getElementById('notes').value.trim();
-      storeSet('tmReviewer',reviewer);
       const msg=document.getElementById('gate-msg');
+      if(!reviewer){msg.innerHTML='<span style="color:var(--red)">Enter a valid human reviewer name before recording a gate decision.</span>';document.getElementById('reviewer').focus();return;}
+      if(btn.dataset.decision==='REJECTED'){
+        if(!notes){msg.innerHTML='<span style="color:var(--red)">Rejecting requires actionable notes explaining the defect.</span>';document.getElementById('notes').focus();return;}
+        if(!window.confirm(`Confirm REJECTING "${btn.dataset.gate}" for job ${d.job_id}?`)) return;
+      }
+      storeSet('tmReviewer',reviewer);
       btn.disabled=true;msg.textContent='recording…';
       try{
         const r=await fetch(`api/episodes/${encodeURIComponent(d.job_id)}/approvals`,
@@ -949,6 +1100,7 @@ document.getElementById('tabs').onclick=e=>{
   const map={script:'04_script',storyboard:'05_storyboard',research:'02_research',
              fact_check:'03_fact_check',episode:'episode',
              production_report:'production_report',technical_qa:'technical_qa_json',
+             semantic_qa:'semantic_qa_json',provenance:'provenance',
              asset_manifest:'asset_manifest',creative:'creative'};
   showArtifact(map[a]||a,current);
 };
@@ -957,7 +1109,10 @@ async function loadHistory(){
   try{
     const {jobs}=await(await fetch('api/episodes')).json();
     const box=document.getElementById('history');
-    if(!jobs.length){box.innerHTML='<p class="muted">none yet</p>';return;}
+    if(!jobs.length){
+      box.innerHTML='<p class="muted" style="margin-bottom:8px">No episodes in this workspace yet.</p><button type="button" class="ghost" onclick="if(window.switchStudioSection)window.switchStudioSection(\'radar\')">Browse Topic Radar →</button>';
+      return;
+    }
     box.innerHTML=jobs.map(j=>`<div class="ep-item${j.job_id===current?' selected':''}">
       <div>
         <a href="#" class="ep-title" data-job="${esc(j.job_id)}">${esc(j.topic||j.job_id)}</a>

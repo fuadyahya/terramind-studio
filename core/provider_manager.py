@@ -57,7 +57,7 @@ VALID_PROVIDER_STATUSES: frozenset[str] = frozenset({
 # Secret patterns redacted from all logs, errors, and dashboard payloads
 _SECRET_RE = re.compile(
     r"(sk-[A-Za-z0-9_\-]{12,}|gsk_[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}"
-    r"|GOCSPX-[A-Za-z0-9_\-]{12,}|tmv1:[A-Za-z0-9_\-=]{16,}"
+    r"|GOCSPX-[A-Za-z0-9_\-]{12,}|tmv[12]:[A-Za-z0-9_\-=]{16,}"
     r"|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
     r"|xox[baprs]-[A-Za-z0-9\-]{12,}|Bearer\s+[A-Za-z0-9_\-\.]{12,})"
 )

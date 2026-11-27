@@ -288,8 +288,15 @@ APPROVAL_STATUS_LABELS = (
 )
 
 
-def approval_status_label(latest: dict[str, dict], creative_status: str) -> str:
+def approval_status_label(
+    latest: dict[str, dict],
+    creative_status: str,
+    *,
+    invalidated: bool = False,
+) -> str:
     """Gate-qualified approval state derived from the latest decision per gate."""
+    if invalidated:
+        return "PENDING_HUMAN_REVIEW"
     publication = str((latest.get("publication") or {}).get("decision") or "").upper()
     creative_review = str((latest.get("creative_review") or {}).get("decision") or "").upper()
     if publication == "APPROVED":
@@ -306,7 +313,9 @@ def approval_status_label(latest: dict[str, dict], creative_status: str) -> str:
 
 
 def _approval_state(folder: Path, status_data: dict | None) -> dict:
-    """Latest decision per gate, plus what each gate still requires."""
+    """Latest decision per gate, plus artifact-hash invalidation checks."""
+    from core.approval_integrity import compute_file_sha256
+
     approvals = _read_approvals(folder)
     latest: dict[str, dict] = {}
     for entry in approvals:
@@ -316,7 +325,46 @@ def _approval_state(folder: Path, status_data: dict | None) -> dict:
     creative = _read_json(folder / "creative_qa.json") or {}
     creative_status = str(creative.get("status") or "NOT_RUN")
     job_status = str((status_data or {}).get("status") or "UNKNOWN")
-    creative_approved = latest.get("creative_review", {}).get("decision") == "APPROVED"
+
+    has_approved_gate = any(
+        str(ent.get("decision") or "").upper() == "APPROVED"
+        for ent in latest.values()
+    )
+    actual_film_sha = compute_file_sha256(folder / "film.mp4") if has_approved_gate else None
+    actual_rep_sha = compute_file_sha256(folder / "production_report.json") if has_approved_gate else None
+    explicit_inv_reason = str((status_data or {}).get("approval_invalidated_reason") or "").strip()
+
+    invalidated = False
+    invalidation_reasons: list[str] = []
+    if explicit_inv_reason:
+        invalidated = True
+        invalidation_reasons.append(explicit_inv_reason)
+
+    for gate_name in ("creative_review", "publication"):
+        ent = latest.get(gate_name)
+        if not ent or str(ent.get("decision") or "").upper() != "APPROVED":
+            continue
+        rec_film = str(ent.get("actual_film_sha256") or ent.get("film_sha256") or "").strip()
+        rec_rep = str(ent.get("production_report_sha256") or "").strip()
+        if rec_film and actual_film_sha and rec_film != actual_film_sha:
+            invalidated = True
+            invalidation_reasons.append(
+                f"{gate_name} approval bound to film.mp4 {rec_film[:12]}…, but current file is {actual_film_sha[:12]}…."
+            )
+        if rec_rep and actual_rep_sha and rec_rep != actual_rep_sha:
+            invalidated = True
+            invalidation_reasons.append(
+                f"{gate_name} approval bound to production_report.json {rec_rep[:12]}…, but current file is {actual_rep_sha[:12]}…."
+            )
+
+    creative_approved = (
+        not invalidated and latest.get("creative_review", {}).get("decision") == "APPROVED"
+    )
+    pub_approved = (
+        not invalidated
+        and creative_approved
+        and latest.get("publication", {}).get("decision") == "APPROVED"
+    )
     return {
         "gates": list(APPROVAL_GATES),
         "standard": CREATIVE_STANDARD,
@@ -331,12 +379,15 @@ def _approval_state(folder: Path, status_data: dict | None) -> dict:
                 "reviewer": latest.get(gate, {}).get("reviewer"),
                 "notes": latest.get(gate, {}).get("notes"),
                 "decided_at": latest.get(gate, {}).get("decided_at"),
+                "approval_id": latest.get(gate, {}).get("approval_id"),
+                "film_sha256": latest.get(gate, {}).get("film_sha256"),
             } for gate in APPROVAL_GATES
         },
         "creative_review_approved": creative_approved,
-        "publication_approved":
-            latest.get("publication", {}).get("decision") == "APPROVED",
-        "approval_status": approval_status_label(latest, creative_status),
+        "publication_approved": pub_approved,
+        "approval_invalidated": invalidated,
+        "invalidation_reasons": invalidation_reasons,
+        "approval_status": approval_status_label(latest, creative_status, invalidated=invalidated),
         "auto_publish_allowed": False,
         "history_count": len(approvals),
     }
@@ -554,6 +605,347 @@ def _derive_lifecycle_and_diagnostics(
     return lifecycle, diagnostics
 
 
+def _is_live_job_lock(folder: Path) -> bool:
+    """Return True only when job.lock exists AND belongs to an alive OS process."""
+    lock_file = folder / "job.lock"
+    if not lock_file.is_file():
+        return False
+    from core.production_state import JobExecutionLock
+    probe = JobExecutionLock(folder, folder.name)
+    return not probe._is_stale_lock()
+
+
+def _compute_empirical_progress(folder: Path, status_data: dict) -> dict:
+    """Compute discrete stage progress and empirical ETA from local completed jobs (never fabricated)."""
+    import statistics
+
+    stages = [s for s in (status_data.get("stages") or []) if isinstance(s, dict)]
+    total = len(STAGE_PLAN)
+    passed = sum(1 for s in stages if s.get("state") == "PASSED")
+    skipped = sum(1 for s in stages if s.get("state") == "SKIPPED")
+    completed = passed + skipped
+    job_status = str(status_data.get("status") or "UNKNOWN").upper()
+    cur_stage = status_data.get("current_stage")
+
+    elapsed = 0.0
+    cur_stage_elapsed = 0.0
+    now_dt = datetime.now(timezone.utc)
+    for s in stages:
+        sec = s.get("seconds")
+        if isinstance(sec, (int, float)) and sec >= 0:
+            elapsed += float(sec)
+        elif s.get("state") == "RUNNING" and s.get("started_at"):
+            try:
+                st_dt = datetime.fromisoformat(str(s["started_at"]).replace("Z", "+00:00"))
+                if st_dt.tzinfo is None:
+                    st_dt = st_dt.replace(tzinfo=timezone.utc)
+                cur_stage_elapsed = max(0.0, (now_dt - st_dt).total_seconds())
+                elapsed += cur_stage_elapsed
+            except ValueError:
+                pass
+
+    elapsed = round(elapsed, 1)
+    if job_status == "VERIFIED":
+        return {
+            "stages_passed": passed,
+            "stages_skipped": skipped,
+            "stages_completed": completed,
+            "stages_total": total,
+            "current_stage": None,
+            "elapsed_seconds": elapsed,
+            "eta_seconds": 0.0,
+            "eta_display": "Completed",
+            "eta_basis": "completed",
+            "eta_sample_count": 0,
+        }
+    if job_status in ("FAILED", "CANCELLED"):
+        return {
+            "stages_passed": passed,
+            "stages_skipped": skipped,
+            "stages_completed": completed,
+            "stages_total": total,
+            "current_stage": cur_stage,
+            "elapsed_seconds": elapsed,
+            "eta_seconds": None,
+            "eta_display": (
+                "Cancelled by operator" if job_status == "CANCELLED"
+                else "Stopped — awaiting operator recovery"
+            ),
+            "eta_basis": job_status.lower(),
+            "eta_sample_count": 0,
+        }
+
+    # Gather real measured per-stage durations from completed episodes in JOBS
+    by_stage: dict[str, list[float]] = {}
+    sample_jobs = 0
+    if JOBS.is_dir():
+        for cand in sorted(JOBS.iterdir(), reverse=True)[:30]:
+            if not cand.is_dir() or cand.name == folder.name:
+                continue
+            cst = _read_status(cand)
+            if not isinstance(cst, dict) or cst.get("status") != "VERIFIED":
+                continue
+            sample_jobs += 1
+            for st_item in (cst.get("stages") or []):
+                if isinstance(st_item, dict) and st_item.get("state") == "PASSED":
+                    s_val = st_item.get("seconds")
+                    if isinstance(s_val, (int, float)) and s_val > 0:
+                        by_stage.setdefault(str(st_item.get("key")), []).append(float(s_val))
+
+    if sample_jobs == 0 or not by_stage:
+        return {
+            "stages_passed": passed,
+            "stages_skipped": skipped,
+            "stages_completed": completed,
+            "stages_total": total,
+            "current_stage": cur_stage,
+            "elapsed_seconds": elapsed,
+            "eta_seconds": None,
+            "eta_display": "ETA unavailable (no completed local episodes yet — never fabricated)",
+            "eta_basis": "insufficient_history",
+            "eta_sample_count": 0,
+        }
+
+    rem_est = 0.0
+    missing_stage_data = False
+    for s in stages:
+        st_state = s.get("state")
+        if st_state in ("PASSED", "SKIPPED"):
+            continue
+        samples = by_stage.get(str(s.get("key")))
+        if not samples:
+            missing_stage_data = True
+            continue
+        med = float(statistics.median(samples))
+        if st_state == "RUNNING":
+            rem_est += max(1.0, med - cur_stage_elapsed)
+        else:
+            rem_est += med
+
+    if missing_stage_data and rem_est <= 0.0:
+        return {
+            "stages_passed": passed,
+            "stages_skipped": skipped,
+            "stages_completed": completed,
+            "stages_total": total,
+            "current_stage": cur_stage,
+            "elapsed_seconds": elapsed,
+            "eta_seconds": None,
+            "eta_display": "ETA unavailable for remaining stage(s)",
+            "eta_basis": "partial_history",
+            "eta_sample_count": sample_jobs,
+        }
+
+    eta_sec = round(max(1.0, rem_est), 1)
+    mins = int(eta_sec // 60)
+    secs = int(round(eta_sec % 60))
+    disp = f"~{mins}m {secs}s remaining (empirical median from {sample_jobs} completed run{'s' if sample_jobs != 1 else ''})" if mins else f"~{secs}s remaining (empirical median from {sample_jobs} completed run{'s' if sample_jobs != 1 else ''})"
+    return {
+        "stages_passed": passed,
+        "stages_skipped": skipped,
+        "stages_completed": completed,
+        "stages_total": total,
+        "current_stage": cur_stage,
+        "elapsed_seconds": elapsed,
+        "eta_seconds": eta_sec,
+        "eta_display": disp,
+        "eta_basis": "empirical_median",
+        "eta_sample_count": sample_jobs,
+    }
+
+
+def _build_workflow_chain(
+    folder: Path,
+    status_data: dict,
+    approval_info: dict,
+    *,
+    research: dict | None,
+    fact_check: dict | None,
+    script: dict | None,
+    creative: dict | None,
+    technical_qa: dict | None,
+    semantic_qa: dict | None,
+) -> list[dict]:
+    """Construct the 12-step End-to-End Human & Agent Workflow trail with states, actors & recovery."""
+    stages = {str(s.get("key")): str(s.get("state") or "PENDING") for s in (status_data.get("stages") or []) if isinstance(s, dict)}
+    job_status = str(status_data.get("status") or "UNKNOWN").upper()
+    is_manual = str(status_data.get("script_source") or (script or {}).get("script_source") or "ai") == "manual"
+    sem_status = str((semantic_qa or {}).get("status") or ("PASSED" if stages.get("qa_creative") == "PASSED" else "PENDING"))
+    tech_status = str((technical_qa or {}).get("status") or stages.get("qa", "PENDING"))
+    crea_status = str((creative or {}).get("status") or stages.get("qa_creative", "PENDING"))
+    film_exists = (folder / "film.mp4").is_file()
+    pub_approved = bool(approval_info.get("publication_approved"))
+    crea_approved = bool(approval_info.get("creative_review_approved"))
+
+    prod_states = [stages.get(k, "PENDING") for k in ("voice_plan", "takes", "episode", "render")]
+    if "FAILED" in prod_states:
+        prod_state = "FAILED"
+    elif "RUNNING" in prod_states:
+        prod_state = "RUNNING"
+    elif all(s in ("PASSED", "SKIPPED") for s in prod_states):
+        prod_state = "PASSED"
+    else:
+        prod_state = "PENDING"
+
+    sem_combined = (
+        "FAILED" if crea_status == "FAILED" or sem_status in ("FAILED", "BLOCKED")
+        else ("PASSED" if crea_status == "PASSED" and sem_status in ("PASSED", "NEEDS_HUMAN_REVIEW") else stages.get("qa_creative", "PENDING"))
+    )
+    review_state = (
+        "COMPLETED" if (crea_approved or pub_approved or approval_info.get("history_count", 0) > 0)
+        else ("AWAITING_HUMAN" if job_status == "VERIFIED" else "BLOCKED")
+    )
+    app_state = approval_info.get("approval_status") or "PENDING_HUMAN_REVIEW"
+    deliv_state = "READY_FOR_DELIVERY" if (pub_approved and film_exists) else ("PREVIEW_AVAILABLE" if film_exists else "LOCKED")
+
+    return [
+        {
+            "step": 1,
+            "key": "radar",
+            "title": "Topic Radar Discovery",
+            "responsible": "TrendScout + TopicRadarManager",
+            "actor_type": "agent",
+            "state": "PASSED" if stages.get("scout") == "PASSED" else stages.get("scout", "PENDING"),
+            "available_actions": ["Refresh 6-pillar suggestions", "Save or reject candidate", "Inspect score breakdown"],
+            "failure_conditions": "Live discovery providers unreachable or zero non-duplicate candidates.",
+            "recovery_actions": "Retry refresh or use curated reserve fallback / manual topic entry.",
+            "audit_artifact": "01_idea.json",
+        },
+        {
+            "step": 2,
+            "key": "topic_selection",
+            "title": "Topic Selection & Production Brief",
+            "responsible": "Human Operator + StudioManager",
+            "actor_type": "human_and_agent",
+            "state": stages.get("manager", "PENDING"),
+            "available_actions": ["One-Click Produce", "Enqueue to 3-slot Daily Queue", "Select AI or Manual Script Mode"],
+            "failure_conditions": "Empty/overlong topic, unapproved queue slot, or active render lock busy.",
+            "recovery_actions": "Correct topic input or wait for active render slot to release.",
+            "audit_artifact": "00_studio_brief.json",
+        },
+        {
+            "step": 3,
+            "key": "research",
+            "title": "Scholarly Research & Claim Extraction",
+            "responsible": "Researcher" if not is_manual else "Bypassed (Manual Script Mode)",
+            "actor_type": "agent",
+            "state": stages.get("research", "PENDING"),
+            "available_actions": ["Inspect retrieved scholarly DOIs/sources", "Export NotebookLM source pack"],
+            "failure_conditions": "OpenAlex/Crossref timeout or zero domain-relevant scholarly sources.",
+            "recovery_actions": "Bounded 3-attempt targeted evidence recovery or resume from checkpoint.",
+            "audit_artifact": "02_research.json",
+        },
+        {
+            "step": 4,
+            "key": "fact_check",
+            "title": "Fact-Check & Evidence Gate",
+            "responsible": "FactChecker" if not is_manual else "Bypassed (Manual Script Mode)",
+            "actor_type": "agent",
+            "state": stages.get("fact_check", "PENDING"),
+            "available_actions": ["Inspect claim assessments & safe wording", "Run independent Gemini review"],
+            "failure_conditions": "Contradicted/inaccurate claim (NEEDS_REVISION) or insufficient verified evidence.",
+            "recovery_actions": "Refine topic scope or review source dossier; never bypasses factual rejection.",
+            "audit_artifact": "03_fact_check.json",
+        },
+        {
+            "step": 5,
+            "key": "script",
+            "title": "Narration Script & Pacing",
+            "responsible": "Human Author (Verbatim Lock)" if is_manual else "Scriptwriter + StoryArchitect",
+            "actor_type": "human" if is_manual else "agent",
+            "state": stages.get("script", "PENDING"),
+            "available_actions": ["Read full script & readability score", "Inspect post-script fact-check"],
+            "failure_conditions": "Ungrounded script claim, Story QA epistemic violation, or >90.0s hard cap.",
+            "recovery_actions": "Bounded pacing revision (AI mode) or user edit (Manual mode).",
+            "audit_artifact": "04_script.json",
+        },
+        {
+            "step": 6,
+            "key": "creative_direction",
+            "title": "Storyboard & 70:30 2D/3D Visual Direction",
+            "responsible": "CreativeDirector",
+            "actor_type": "agent",
+            "state": stages.get("storyboard", "PENDING"),
+            "available_actions": ["Inspect scene storyboard & cinematic shotlist", "Review 2D/3D mode ratio"],
+            "failure_conditions": "Empty storyboard, narration drift, or invalid shot timing.",
+            "recovery_actions": "Resume/retry from storyboard checkpoint.",
+            "audit_artifact": "05_storyboard.json",
+        },
+        {
+            "step": 7,
+            "key": "production",
+            "title": "Voice Synthesis & Hybrid 2D/3D Rendering",
+            "responsible": "VoiceDirector + Pocket TTS + Water Renderer",
+            "actor_type": "agent",
+            "state": prod_state,
+            "available_actions": ["Listen to per-scene WAV takes", "Inspect scene plates", "Replace scene plate PNG"],
+            "failure_conditions": "Missing TTS CLI, DurationGate violation (>90s), low disk space, or FFmpeg error.",
+            "recovery_actions": "Resume from checkpoint (reuses passed takes) or retry failed stage.",
+            "audit_artifact": "episode.json / film.mp4",
+        },
+        {
+            "step": 8,
+            "key": "technical_qa",
+            "title": "Technical Media & Audio Loudness QA",
+            "responsible": "TechnicalQAValidator (Deterministic FFprobe/EBU R128)",
+            "actor_type": "validator",
+            "state": tech_status,
+            "available_actions": ["Inspect 23-check technical_qa.json", "Verify -16 LUFS & <=-1.5 dBFS true peak"],
+            "failure_conditions": "Codec/aspect mismatch, >90.00s duration, loudness/peak overshoot, or missing asset.",
+            "recovery_actions": "Restore/replace missing asset or re-render from episode checkpoint.",
+            "audit_artifact": "technical_qa.json",
+        },
+        {
+            "step": 9,
+            "key": "semantic_qa",
+            "title": "Creative V2.1 & Semantic Visual QA",
+            "responsible": "CreativeQAValidator + SemanticQAValidator",
+            "actor_type": "validator",
+            "state": sem_combined,
+            "available_actions": ["Inspect 8 V2.1 dimensions", "Inspect semantic_qa.json & contact sheet"],
+            "failure_conditions": "Text clipping, low contrast, static span, or cross-domain visual mismatch.",
+            "recovery_actions": "Bounded storyboard repair or replace scene asset and re-verify.",
+            "audit_artifact": "creative_qa.json / semantic_qa.json",
+        },
+        {
+            "step": 10,
+            "key": "human_review",
+            "title": "Human Screening Room Review",
+            "responsible": "Human Editorial Reviewer",
+            "actor_type": "human",
+            "state": review_state,
+            "available_actions": ["Watch 9:16 MP4 master", "Audit contact sheet & scene audio", "Verify sources"],
+            "failure_conditions": "Editorial, visual, or pronunciation defect spotted by human reviewer.",
+            "recovery_actions": "Record REJECTED decision with actionable notes.",
+            "audit_artifact": "review_pack/contact_sheet.png",
+        },
+        {
+            "step": 11,
+            "key": "approval",
+            "title": "Cryptographic Human Gate Sign-Off",
+            "responsible": "Human Reviewer (Agents Forbidden)",
+            "actor_type": "human",
+            "state": app_state,
+            "available_actions": ["Approve/Reject creative_review", "Approve/Reject publication"],
+            "failure_conditions": "Automated reviewer identity, failed QA gate, or post-approval SHA-256 modification.",
+            "recovery_actions": "Re-review current master and record fresh human approval.",
+            "audit_artifact": "approvals.json",
+        },
+        {
+            "step": 12,
+            "key": "delivery",
+            "title": "Master Delivery & Controlled Distribution",
+            "responsible": "Human Operator (auto_publish_allowed = False)",
+            "actor_type": "human",
+            "state": deliv_state,
+            "available_actions": ["Download verified MP4", "Prepare Manual Fallback package", "Schedule/Dispatch"],
+            "failure_conditions": "Missing human publication approval, expired OAuth token, or duplicate NOW dispatch.",
+            "recovery_actions": "Complete human approval, refresh OAuth, or use zero-cost Manual Fallback.",
+            "audit_artifact": "production_report.json",
+        },
+    ]
+
+
 def _job_summary(folder: Path, status_data: dict) -> dict:
     """One row of the episode list: real state only, no invented progress."""
     stages = [s for s in (status_data.get("stages") or []) if isinstance(s, dict)]
@@ -561,6 +953,7 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
     passed = sum(1 for state in states.values() if state == "PASSED")
     failed = [key for key, state in states.items() if state == "FAILED"]
     report = _read_json(folder / "production_report.json") or {}
+    sem_rep = _read_json(folder / "semantic_qa.json") or {}
     error = status_data.get("error") or {}
     job_status = status_data.get("status") or "UNKNOWN"
     outcome_class = status_data.get("outcome_class")
@@ -569,6 +962,8 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
             outcome_class = "VERIFIED"
         elif job_status == "RUNNING":
             outcome_class = "RUNNING"
+        elif job_status == "CANCELLED":
+            outcome_class = "CANCELLED"
         elif job_status == "FAILED" and error.get("stage") in ("qa", "qa_creative"):
             outcome_class = "QUALITY_REJECTED"
         else:
@@ -577,7 +972,8 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
     # Explicit NOT_RUN when pipeline halted before QA stages (never ambiguous PENDING/?)
     raw_tech_qa = states.get("qa", "PENDING")
     raw_crea_qa = states.get("qa_creative", "PENDING")
-    if job_status == "FAILED":
+    raw_sem_qa = str(sem_rep.get("status") or ("NOT_RUN" if job_status in ("FAILED", "CANCELLED") and raw_crea_qa != "PASSED" else "PENDING"))
+    if job_status in ("FAILED", "CANCELLED"):
         if raw_tech_qa == "PENDING":
             raw_tech_qa = "NOT_RUN"
         if raw_crea_qa == "PENDING":
@@ -589,6 +985,10 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
     lifecycle_state, diagnostics = _derive_lifecycle_and_diagnostics(
         folder, status_data, states, error, approval_info
     )
+    if job_status == "CANCELLED":
+        lifecycle_state = "REJECTED"
+    live_locked = _is_live_job_lock(folder)
+    progress = _compute_empirical_progress(folder, status_data)
 
     summary = {
         "job_id": status_data.get("job_id") or folder.name,
@@ -604,8 +1004,10 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
         "stages_passed": passed,
         "stages_total": len(STAGE_PLAN),
         "stages_failed": failed,
+        "progress": progress,
         "technical_qa": raw_tech_qa,
         "creative_qa": raw_crea_qa,
+        "semantic_qa": raw_sem_qa,
         "created_at": status_data.get("created_at"),
         "updated_at": status_data.get("updated_at"),
         "mode": status_data.get("mode") or {},
@@ -618,7 +1020,8 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
         "error_message": error.get("message"),
         "diagnostics": diagnostics,
         "artifacts": sorted((status_data.get("artifacts") or {}).keys()),
-        "resumable": job_status == "FAILED" and not (folder / "job.lock").exists(),
+        "resumable": job_status in ("FAILED", "CANCELLED") and not live_locked,
+        "cancellable": job_status in ("FAILED", "QUEUED") or (job_status == "RUNNING" and not live_locked),
     }
     record = _production_record_summary(folder)
     summary["production_mode"] = record["production_mode"]
@@ -628,7 +1031,8 @@ def _job_summary(folder: Path, status_data: dict) -> dict:
         if key in ("creative_qa_status", "creative_dimensions_passed",
                    "creative_dimensions_total", "creative_mandatory_failures",
                    "approval_status", "creative_review_approved",
-                   "publication_approved", "history_count")
+                   "publication_approved", "approval_invalidated",
+                   "invalidation_reasons", "history_count")
     })
     if raw_crea_qa == "NOT_RUN" and not summary.get("creative_qa_status"):
         summary["creative_qa_status"] = "NOT_RUN"
@@ -748,7 +1152,7 @@ def providers():
         ),
         "pocket_tts_installed": bool(
             shutil.which("pocket-tts")
-            or (Path(sys.executable).resolve().parent / "pocket-tts").is_file()
+            or shutil.which("pocket-tts", path=str(Path(sys.executable).parent))
         ),
         "ffmpeg_installed": bool(shutil.which("ffmpeg")),
         "ffprobe_installed": bool(shutil.which("ffprobe")),
@@ -1105,8 +1509,10 @@ def resume_episode(job_id):
         return jsonify(error="Job status is corrupted."), 500
     if data.get("status") == "VERIFIED":
         return jsonify(error="Job is already VERIFIED.", job_id=job_id), 409
-    if (folder / "job.lock").exists():
+    if _is_live_job_lock(folder):
         return jsonify(error="Job is currently locked/running.", job_id=job_id), 409
+    if (folder / "job.lock").exists():
+        (folder / "job.lock").unlink(missing_ok=True)
 
     topic = str(data.get("topic") or "").strip()
     if not topic:
@@ -1172,6 +1578,311 @@ def resume_episode(job_id):
     return jsonify(job_id=job_id, status="RUNNING", resumed=True, topic=topic), 202
 
 
+@app.post('/api/episodes/<job_id>/retry')
+def retry_episode(job_id):
+    """Explicitly retry a FAILED or CANCELLED job, recording audit history and resetting failed stages."""
+    from core.production_state import write_job_state_snapshot
+
+    folder = _safe_job_dir(job_id)
+    if folder is None or not (folder / "status.json").is_file():
+        return jsonify(error="Unknown job."), 404
+    data = _read_status(folder)
+    if not isinstance(data, dict):
+        return jsonify(error="Job status is corrupted."), 500
+    if data.get("status") == "VERIFIED":
+        return jsonify(error="Job is already VERIFIED; refusing to overwrite verified master.", job_id=job_id), 409
+    if _is_live_job_lock(folder):
+        return jsonify(error="Job is currently locked/running.", job_id=job_id), 409
+
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "Operator triggered stage retry").strip()
+    reset_stages = []
+    for st in (data.get("stages") or []):
+        if isinstance(st, dict) and st.get("state") == "FAILED":
+            st["state"] = "PENDING"
+            st["detail"] = ""
+            st["started_at"] = None
+            st["ended_at"] = None
+            st["seconds"] = None
+            reset_stages.append(st.get("key"))
+    data.setdefault("recovery_history", []).append({
+        "action": "RETRY",
+        "reason": reason,
+        "reset_stages": reset_stages,
+        "recorded_at": _now(),
+    })
+    if data.get("status") == "CANCELLED":
+        data["status"] = "FAILED"
+    write_job_state_snapshot(folder, data)
+    return resume_episode(job_id)
+
+
+@app.post('/api/episodes/<job_id>/cancel')
+def cancel_episode(job_id):
+    """Cancel a FAILED, QUEUED, or stale-interrupted job with clear audit history (never deletes artifacts)."""
+    from core.production_state import write_job_state_snapshot
+
+    folder = _safe_job_dir(job_id)
+    if folder is None or not (folder / "status.json").is_file():
+        return jsonify(error="Unknown job."), 404
+    data = _read_status(folder)
+    if not isinstance(data, dict):
+        return jsonify(error="Job status is corrupted."), 500
+    if data.get("status") == "VERIFIED":
+        return jsonify(error="Job is already VERIFIED and cannot be cancelled.", job_id=job_id), 409
+    if _is_live_job_lock(folder):
+        return jsonify(
+            error="Job is actively executing in a worker thread; wait for the current stage boundary to finish.",
+            job_id=job_id,
+        ), 409
+
+    if (folder / "job.lock").exists():
+        (folder / "job.lock").unlink(missing_ok=True)
+
+    payload = request.get_json(silent=True) or {}
+    reason = str(payload.get("reason") or "Cancelled by operator in Screening Room").strip()
+    prev_status = data.get("status")
+    data["status"] = "CANCELLED"
+    data["canonical_state"] = "CANCELLED"
+    data["outcome_class"] = "CANCELLED"
+    data["current_stage"] = None
+    data.setdefault("recovery_history", []).append({
+        "action": "CANCEL",
+        "previous_status": prev_status,
+        "reason": reason,
+        "recorded_at": _now(),
+    })
+    data["updated_at"] = _now()
+    write_job_state_snapshot(folder, data)
+    _db_call("fail_job", job_id, f"CANCELLED: {reason}")
+    return jsonify({
+        "job_id": job_id,
+        "status": "CANCELLED",
+        "previous_status": prev_status,
+        "reason": reason,
+        "summary": _job_summary(folder, data),
+    }), 200
+
+
+@app.post('/api/episodes/<job_id>/assets/replace')
+def replace_episode_asset(job_id):
+    """Validate and atomically replace a scene plate/art PNG, updating asset_manifest.json & invalidating stale approvals."""
+    import base64
+    import io
+    from PIL import Image
+    from production.water import assets as asset_mgr
+    from core.production_state import write_job_state_snapshot
+
+    folder = _safe_job_dir(job_id)
+    if folder is None or not (folder / "status.json").is_file():
+        return jsonify(error="Unknown job."), 404
+    if _is_live_job_lock(folder):
+        return jsonify(error="Cannot replace assets while job is actively rendering."), 409
+
+    payload = request.get_json(silent=True) or {}
+    try:
+        scene_num = int(payload.get("scene_number") or 0)
+    except (TypeError, ValueError):
+        scene_num = 0
+    if scene_num < 1 or scene_num > 20:
+        return jsonify(error="scene_number must be between 1 and 20."), 400
+
+    role = str(payload.get("role") or "plate").strip().lower()
+    if role not in ("plate", "art_panel"):
+        return jsonify(error="role must be 'plate' or 'art_panel'."), 400
+    expected_size = asset_mgr.EXPECTED_PLATE_SIZE if role == "plate" else asset_mgr.EXPECTED_ART_SIZE
+
+    raw_b64 = str(payload.get("image_base64") or "").strip()
+    if not raw_b64:
+        return jsonify(error="image_base64 PNG payload is required."), 400
+    if "," in raw_b64 and raw_b64.lower().startswith("data:image/"):
+        raw_b64 = raw_b64.split(",", 1)[1]
+    try:
+        img_bytes = base64.b64decode(raw_b64, validate=True)
+    except Exception:
+        return jsonify(error="Invalid base64 image encoding."), 400
+    if len(img_bytes) > 15 * 1024 * 1024:
+        return jsonify(error="Image payload exceeds 15 MiB safety limit."), 400
+
+    try:
+        with Image.open(io.BytesIO(img_bytes)) as probe_im:
+            probe_im.verify()
+        with Image.open(io.BytesIO(img_bytes)) as loaded_im:
+            rgb_im = loaded_im.convert("RGB")
+            actual_size = rgb_im.size
+    except Exception as exc:
+        return jsonify(error=f"Corrupt or unreadable image file: {exc}"), 400
+
+    if actual_size != expected_size:
+        return jsonify(
+            error=(
+                f"Invalid {role} dimensions {actual_size[0]}x{actual_size[1]} "
+                f"(expected {expected_size[0]}x{expected_size[1]})."
+            ),
+            expected_resolution=list(expected_size),
+            actual_resolution=list(actual_size),
+        ), 400
+
+    suffix_lbl = "plate" if role == "plate" else "art"
+    asset_id = f"scene_{scene_num:02d}_{suffix_lbl}"
+    dest = folder / "assets" / f"{asset_id}.png"
+    asset_mgr.save_image_atomic(rgb_im, dest)
+    new_sha = asset_mgr._sha256_file(dest)
+
+    manifest_path = folder / "assets" / "asset_manifest.json"
+    st_data = _read_status(folder) or {}
+    manifest = _read_json(manifest_path) if manifest_path.is_file() else None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("assets"), list):
+        manifest = asset_mgr.register_scene_assets(
+            folder,
+            topic=str(st_data.get("topic") or job_id),
+            renderer_version="operator_asset_replacement",
+            scene_records=[{
+                "asset_id": asset_id,
+                "scene_id": f"scene_{scene_num:02d}",
+                "scene_number": scene_num,
+                "role": role,
+                "abs_path": dest,
+                "provenance": "human_operator_replacement",
+            }],
+        )
+    else:
+        updated_existing = False
+        for item in manifest["assets"]:
+            if isinstance(item, dict) and item.get("asset_id") == asset_id:
+                item["size_bytes"] = dest.stat().st_size
+                item["sha256"] = new_sha
+                item["width"] = expected_size[0]
+                item["height"] = expected_size[1]
+                item["provenance"] = "human_operator_replacement"
+                item["generated_at"] = _now()
+                updated_existing = True
+                break
+        if not updated_existing:
+            manifest["assets"].append({
+                "asset_id": asset_id,
+                "scene_id": f"scene_{scene_num:02d}",
+                "scene_number": scene_num,
+                "role": role,
+                "path": str(dest.relative_to(folder)),
+                "format": "PNG",
+                "width": expected_size[0],
+                "height": expected_size[1],
+                "aspect_ratio": "9:16" if role == "plate" else "1:1",
+                "size_bytes": dest.stat().st_size,
+                "sha256": new_sha,
+                "provenance": "human_operator_replacement",
+                "generated_at": _now(),
+            })
+            manifest["asset_count"] = len(manifest["assets"])
+        from core.approval_integrity import atomic_write_json
+        atomic_write_json(manifest_path, manifest)
+
+    val_check = asset_mgr.validate_asset_manifest(folder)
+    existing_approvals = _read_approvals(folder)
+    approval_invalidated = len(existing_approvals) > 0
+    if approval_invalidated:
+        st_data["approval_invalidated_reason"] = (
+            f"Asset '{asset_id}' was replaced ({new_sha[:12]}…) after prior review; "
+            "re-render or record fresh human approval before publication."
+        )
+    st_data.setdefault("recovery_history", []).append({
+        "action": "ASSET_REPLACE",
+        "asset_id": asset_id,
+        "sha256": new_sha,
+        "approval_invalidated": approval_invalidated,
+        "recorded_at": _now(),
+    })
+    write_job_state_snapshot(folder, st_data)
+
+    return jsonify({
+        "job_id": job_id,
+        "asset_id": asset_id,
+        "path": str(dest.relative_to(folder)),
+        "sha256": new_sha,
+        "manifest_validation": val_check,
+        "approval_invalidated": approval_invalidated,
+        "approval": _approval_state(folder, st_data),
+    }), 200
+
+
+@app.post('/api/episodes/recover-restart')
+def recover_episodes_after_restart():
+    """Scan disk jobs, CheckpointStore, and Daily Queue to cleanly recover interrupted jobs after restart."""
+    from core.checkpoint_store import CheckpointStore
+    from core.production_orchestrator import ProductionOrchestrator
+    from core.production_state import write_job_state_snapshot
+    from production.water import assets as asset_mgr
+
+    recovered_disk_jobs: list[dict] = []
+    if JOBS.is_dir():
+        for folder in sorted(JOBS.iterdir()):
+            if not folder.is_dir() or not (folder / "status.json").is_file():
+                continue
+            if _is_live_job_lock(folder):
+                continue
+            had_stale_lock = (folder / "job.lock").is_file()
+            if had_stale_lock:
+                (folder / "job.lock").unlink(missing_ok=True)
+            cleaned_tmp = asset_mgr.cleanup_temp_artifacts(folder)
+            st = _read_status(folder)
+            if isinstance(st, dict) and st.get("status") == "RUNNING":
+                cur_stg = st.get("current_stage") or "unknown"
+                for s in (st.get("stages") or []):
+                    if isinstance(s, dict) and s.get("state") == "RUNNING":
+                        s["state"] = "FAILED"
+                        s["detail"] = "Interrupted by application restart; ready to resume from checkpoint."
+                        s["ended_at"] = _now()
+                st["status"] = "FAILED"
+                st["canonical_state"] = "RECOVERING"
+                st["current_stage"] = None
+                st["error"] = {
+                    "stage": cur_stg,
+                    "type": "InterruptedByRestart",
+                    "failure_category": "INTERRUPTED_BY_RESTART",
+                    "message": "Process restarted while job was RUNNING; safe to resume from last passed stage.",
+                    "actual_reason": "Application restart detected stale RUNNING state.",
+                    "can_resume_from_last_valid_stage": True,
+                    "failed_at": _now(),
+                }
+                st.setdefault("recovery_history", []).append({
+                    "action": "RESTART_RECOVERY",
+                    "interrupted_stage": cur_stg,
+                    "stale_lock_removed": had_stale_lock,
+                    "temp_files_cleaned": len(cleaned_tmp),
+                    "recorded_at": _now(),
+                })
+                write_job_state_snapshot(folder, st)
+                recovered_disk_jobs.append({
+                    "job_id": folder.name,
+                    "interrupted_stage": cur_stg,
+                    "stale_lock_removed": had_stale_lock,
+                    "temp_files_cleaned": len(cleaned_tmp),
+                })
+            elif had_stale_lock or cleaned_tmp:
+                recovered_disk_jobs.append({
+                    "job_id": folder.name,
+                    "interrupted_stage": None,
+                    "stale_lock_removed": had_stale_lock,
+                    "temp_files_cleaned": len(cleaned_tmp),
+                })
+
+    db = _db()
+    queue_rec = {"recovered_count": 0, "recovered_items": []}
+    cp_recovered = 0
+    if db is not None:
+        queue_rec = ProductionOrchestrator(db, jobs_dir=JOBS).recover_after_restart()
+        cp_recovered = CheckpointStore(db.db_path).recover_interrupted_running_stages()
+
+    return jsonify({
+        "recovered_disk_jobs": recovered_disk_jobs,
+        "recovered_disk_count": len(recovered_disk_jobs),
+        "recovered_queue": queue_rec,
+        "recovered_checkpoints_count": cp_recovered,
+        "checked_at": _now(),
+    }), 200
+
+
 @app.get('/api/episodes/<job_id>')
 def episode_status(job_id):
     folder = _safe_job_dir(job_id)
@@ -1186,6 +1897,7 @@ def episode_status(job_id):
     data["download_url"] = f"/api/episodes/{job_id}/download"
     data["creative_standard"] = CREATIVE_STANDARD
     data["approval"] = _approval_state(folder, data)
+    data["progress"] = _compute_empirical_progress(folder, data)
     data["summary"] = _job_summary(folder, data)
     return jsonify(data)
 
@@ -1229,6 +1941,11 @@ def episode_review(job_id):
     gemini_review = _read_json(folder / "gemini_scientific_review.json") or None
     monetization_audit = _read_json(folder / "monetization_audit.json") or None
     rights_manifest = _read_json(folder / "rights_manifest.json") or None
+    semantic_qa = _read_json(folder / "semantic_qa.json") or None
+    story_qa = _read_json(folder / "story_qa.json") or None
+    post_script_fc = _read_json(folder / "04b_post_script_fact_check.json") or None
+    visual_mode_ratio = _read_json(folder / "visual_mode_ratio_report.json") or None
+    audio_mix_report = _read_json(folder / "audio_mix_report.json") or None
     error_data = _read_json(folder / "error.json") or (data.get("error") if isinstance(data.get("error"), dict) else None)
 
     from core.duration_policy import HARD_DURATION_LIMIT_SECONDS, check_hard_duration_limit
@@ -1430,6 +2147,24 @@ def episode_review(job_id):
         "gemini_scientific_review": gemini_review,
         "monetization_audit": monetization_audit,
         "rights_manifest": rights_manifest,
+        "semantic_qa": semantic_qa,
+        "story_qa": story_qa,
+        "post_script_fact_check": post_script_fc,
+        "visual_mode_ratio": visual_mode_ratio,
+        "audio_mix_report": audio_mix_report,
+        "progress": _compute_empirical_progress(folder, data),
+        "workflow_chain": _build_workflow_chain(
+            folder,
+            data,
+            _approval_state(folder, data),
+            research=research,
+            fact_check=fact_check,
+            script=script,
+            creative=creative,
+            technical_qa=technical_qa,
+            semantic_qa=semantic_qa,
+        ),
+        "recovery_history": data.get("recovery_history") or [],
         "readability_report": (script or {}).get("readability_report") if isinstance(script, dict) else None,
         "provenance": {
             "mode": data.get("mode") or {},
@@ -1601,11 +2336,10 @@ def record_approval(job_id):
     creative_status = str(creative.get("status") or "NOT_RUN")
     job_status = str(data.get("status") or "UNKNOWN")
     approvals = _read_approvals(folder)
-    # Defect B fix: strict latest-decision-wins policy (newer REJECTED overrides earlier APPROVED)
+    cur_approval_state = _approval_state(folder, data)
+    # Defect B fix: strict latest-decision-wins policy + post-approval invalidation check
     latest_gates = get_latest_gate_decisions(approvals)
-    creative_approved = (
-        latest_gates.get("creative_review", {}).get("decision") == "APPROVED"
-    )
+    creative_approved = bool(cur_approval_state.get("creative_review_approved"))
 
     blockers = []
     if decision == "APPROVED":
@@ -1616,6 +2350,11 @@ def record_approval(job_id):
                 f"{', '.join(creative.get('mandatory_failures') or []) or 'none recorded'})."
             )
         if gate == "publication":
+            if cur_approval_state.get("approval_invalidated"):
+                blockers.append(
+                    "Previous approval was invalidated because episode artifacts changed after sign-off; "
+                    "re-approve creative_review on the current master first."
+                )
             if job_status != "VERIFIED":
                 blockers.append(f"Job status is {job_status}, not VERIFIED.")
             if creative_status != "PASSED":
@@ -1666,6 +2405,10 @@ def record_approval(job_id):
     )
     approvals.append(entry)                 # append-only: history is preserved
     _write_approvals(folder, approvals)
+    if gate == "creative_review" and decision == "APPROVED" and data.get("approval_invalidated_reason"):
+        from core.production_state import write_job_state_snapshot
+        data.pop("approval_invalidated_reason", None)
+        write_job_state_snapshot(folder, data)
     _db_call("record_approval", job_id, gate, decision, reviewer, notes or None,
              {"approval_id": entry["approval_id"],
               "creative_qa_status": creative_status,
@@ -1761,6 +2504,18 @@ def episode_artifact(job_id, name):
     artifacts = data.get("artifacts") or {}
     rel = artifacts.get(name)
     if not rel:
+        fallback_files = {
+            "semantic_qa_json": "semantic_qa.json",
+            "provenance": PROVENANCE_FILENAME,
+            "story_qa": "story_qa.json",
+            "04b_post_script_fact_check": "04b_post_script_fact_check.json",
+            "visual_mode_ratio_report": "visual_mode_ratio_report.json",
+            "audio_mix_report": "audio_mix_report.json",
+        }
+        cand_rel = fallback_files.get(name)
+        if cand_rel and (folder / cand_rel).is_file():
+            rel = cand_rel
+    if not rel:
         return jsonify(error=f"Unknown artifact '{name}'.",
                        available=sorted(artifacts)), 404
     path = (folder / str(rel)).resolve()
@@ -1833,7 +2588,16 @@ def _sync_disk_approvals_to_db(db, job_id: str) -> None:
                 str(entry.get("decision") or ""),
                 str(entry.get("reviewer") or "operator"),
                 entry.get("notes"),
-                {"creative_qa_status": entry.get("creative_qa_status"), "dimensions_passed": entry.get("dimensions_passed")},
+                {
+                    "approval_id": entry.get("approval_id"),
+                    "creative_qa_status": entry.get("creative_qa_status"),
+                    "dimensions_passed": entry.get("dimensions_passed"),
+                    "job_status": entry.get("job_status"),
+                    "film_sha256": entry.get("film_sha256"),
+                    "actual_film_sha256": entry.get("actual_film_sha256"),
+                    "production_report_sha256": entry.get("production_report_sha256"),
+                    "expires_at": entry.get("expires_at"),
+                },
             )
         except Exception:
             continue
@@ -2779,16 +3543,60 @@ def studio_system_health():
             from core.provider_manager import redact_secrets as _redact_sec
             db_integrity = f"ERROR: {_redact_sec(str(exc))}"
 
+    from core.provider_manager import get_provider_manager
+    pmgr = get_provider_manager()
+    pdash = pmgr.get_health_dashboard(probe_local=False)
+
+    active_prod = None
+    recoverable_jobs: list[dict] = []
+    if JOBS.is_dir():
+        for folder in sorted(JOBS.iterdir(), reverse=True)[:40]:
+            if not folder.is_dir() or not (folder / "status.json").is_file():
+                continue
+            st = _read_status(folder)
+            if not isinstance(st, dict):
+                continue
+            js = st.get("status")
+            if active_job and folder.name == active_job:
+                active_prod = {
+                    "job_id": folder.name,
+                    "topic": st.get("topic"),
+                    "current_stage": st.get("current_stage"),
+                    "progress": _compute_empirical_progress(folder, st),
+                }
+            elif js in ("FAILED", "CANCELLED") or (js == "RUNNING" and not _is_live_job_lock(folder)):
+                recoverable_jobs.append({
+                    "job_id": folder.name,
+                    "topic": st.get("topic"),
+                    "status": js,
+                    "stopped_at_stage": (st.get("error") or {}).get("stage") or st.get("current_stage"),
+                    "resumable": not _is_live_job_lock(folder),
+                })
+
     return jsonify({
         "status": "HEALTHY" if (db_integrity == "ok" and bool(shutil.which("ffmpeg"))) else "DEGRADED",
         "host_resources": host,
         "services": {
             "ollama": {"available": ollama_ok, "models": ollama_models},
-            "pocket_tts": {"available": bool(shutil.which("pocket-tts"))},
+            "pocket_tts": {
+                "available": bool(
+                    shutil.which("pocket-tts")
+                    or shutil.which("pocket-tts", path=str(Path(sys.executable).parent))
+                )
+            },
             "ffmpeg": {"available": bool(shutil.which("ffmpeg"))},
             "ffprobe": {"available": bool(shutil.which("ffprobe"))},
             "sqlite": {"integrity": db_integrity, "backups_count": backups_count},
         },
+        "provider_health": {
+            "provider_order": pdash.get("provider_order") or [],
+            "local_fallback_active": bool(pdash.get("local_fallback_active")),
+            "total_failovers": pdash.get("total_failovers") or 0,
+            "providers": pdash.get("providers") or [],
+        },
+        "active_production": active_prod,
+        "recoverable_jobs": recoverable_jobs[:15],
+        "recoverable_jobs_count": len(recoverable_jobs),
         "active_baseline": impr.get_active_baseline() if impr else None,
         "daily_board_summary": {
             "active_renders": orch.get_daily_board()["active_renders"] if orch else 0,
