@@ -197,6 +197,18 @@ CANONICAL_AGENT_CONTRACTS: dict[str, AgentContract] = {
         local_fallback_allowed=True,
         checkpoint_stage_id="06_voice_plan",
     ),
+    "StoryArchitect": AgentContract(
+        name="StoryArchitect",
+        version="2.0",
+        capability="story_blueprint_and_epistemic_classification",
+        required_input_keys=("topic",),
+        required_output_any=("beats", "story_subtype", "story_claims"),
+        timeout_seconds=90,
+        retry_limit=2,
+        primary_provider="gemini",
+        local_fallback_allowed=True,
+        checkpoint_stage_id="04a_story_blueprint",
+    ),
 }
 
 
@@ -219,6 +231,8 @@ def get_agent_contract(agent_name: str) -> AgentContract | None:
         "creativedirector": "CreativeDirector",
         "voiceplan": "VoiceDirector",
         "voicedirector": "VoiceDirector",
+        "storyarchitect": "StoryArchitect",
+        "story": "StoryArchitect",
     }
     key = aliases.get(low)
     return CANONICAL_AGENT_CONTRACTS.get(key) if key else None

@@ -59,6 +59,8 @@ from agents import (
     TrendScout,
     VoiceDirector,
 )
+from agents.story_architect import StoryArchitect
+from core.story_engine import build_story_blueprint, classify_story_request, evaluate_story_qa
 from core.agent_contract import classify_runtime_failure, validate_agent_output
 from core.approval_integrity import atomic_write_json
 from core.director import StudioDirector, _lock_manager_brief
@@ -989,10 +991,12 @@ class ScreeningRoomPipeline:
             "scout": TrendScout(self.llm, self.demo),
             "researcher": Researcher(self.llm, self.demo),
             "fact_checker": FactChecker(self.llm, self.demo),
+            "story_architect": StoryArchitect(self.llm, self.demo),
             "scriptwriter": Scriptwriter(self.llm, self.demo),
             "creative_director": CreativeDirector(self.llm, self.demo),
             "voice_director": VoiceDirector(self.llm, self.demo),
         }
+        story_profile = classify_story_request(topic) if seed_pillar == "story" else None
 
         is_manual_mode = self.script_source == "manual"
         base_payload = {
@@ -1277,23 +1281,31 @@ class ScreeningRoomPipeline:
                         error_type="QualityGate", report=fact_check,
                     )
                 if not self.demo and not gate["evidence_gate_passed"]:
-                    raise ProductionError(
-                        "fact_check",
-                        f"Insufficient verified evidence ({gate['failure_category']}): "
-                        f"0 of {gate['total_claims']} claim(s) verified after bounded recovery. "
-                        + " ".join(gate["missing_evidence"]),
-                        error_type="INSUFFICIENT_EVIDENCE",
-                        report={
-                            **fact_check,
-                            "failure_category": gate["failure_category"],
-                            "affected_claims": gate["affected_claims"],
-                            "missing_evidence": gate["missing_evidence"],
-                            "recommended_recovery_action": gate["recommended_recovery_action"],
-                            "evidence_gate_status": gate["evidence_gate_status"],
-                            "publication_approval_status": gate["publication_approval_status"],
-                            "evidence_recovery": evidence_recovery_record,
-                        },
+                    # Non-historical story modes (original_drama, folk_tale, myth_legend, parable, fable)
+                    # are governed by Story QA epistemic honesty instead of requiring modern empirical DOIs.
+                    allow_creative_story_gate = (
+                        seed_pillar == "story"
+                        and story_profile is not None
+                        and not story_profile.get("requires_historical_citations", True)
                     )
+                    if not allow_creative_story_gate:
+                        raise ProductionError(
+                            "fact_check",
+                            f"Insufficient verified evidence ({gate['failure_category']}): "
+                            f"0 of {gate['total_claims']} claim(s) verified after bounded recovery. "
+                            + " ".join(gate["missing_evidence"]),
+                            error_type="INSUFFICIENT_EVIDENCE",
+                            report={
+                                **fact_check,
+                                "failure_category": gate["failure_category"],
+                                "affected_claims": gate["affected_claims"],
+                                "missing_evidence": gate["missing_evidence"],
+                                "recommended_recovery_action": gate["recommended_recovery_action"],
+                                "evidence_gate_status": gate["evidence_gate_status"],
+                                "publication_approval_status": gate["publication_approval_status"],
+                                "evidence_recovery": evidence_recovery_record,
+                            },
+                        )
                 if self._stage("fact_check").get("state") != "PASSED" or evidence_recovery_record is not None:
                     fc_summary = fact_check_detail or str(verdict)
                     if verdict == "NEEDS_HUMAN_SOURCE_REVIEW":
@@ -1303,6 +1315,22 @@ class ScreeningRoomPipeline:
                             "(human source review required before publication)"
                         )
                     self._stage_state("fact_check", "PASSED", fc_summary)
+
+            # --- 04a Story Engine Blueprint (when pillar == 'story') ---
+            story_blueprint: dict[str, Any] | None = None
+            if seed_pillar == "story":
+                bp_path = self.job_dir / "04a_story_blueprint.json"
+                if resume and bp_path.is_file():
+                    story_blueprint = json.loads(bp_path.read_text(encoding="utf-8"))
+                else:
+                    story_blueprint = team["story_architect"].execute({
+                        **base_payload,
+                        "idea": scout,
+                        "research": research,
+                        "fact_check": fact_check,
+                    })
+                    write_json(bp_path, story_blueprint)
+                self._add_artifact("04a_story_blueprint", bp_path)
 
             # --- 04 Scriptwriter (AI mode) OR Verbatim Manual Script Lock ---
             script = self._stage_passed_with_artifact("script", "04_script.json") if resume else None
@@ -1389,6 +1417,7 @@ class ScreeningRoomPipeline:
                     "fact_check": fact_check,
                     "safe_wording": fact_check.get("safe_wording", []),
                     "must_avoid": fact_check.get("claims_that_must_not_be_used", []),
+                    **({"story_blueprint": story_blueprint} if story_blueprint else {}),
                 }
                 script, detail = self._execute_agent(
                     "script", team["scriptwriter"], script_payload, "04_script.json")
@@ -1500,10 +1529,24 @@ class ScreeningRoomPipeline:
                     detail += " (OUTSIDE target word range — review before render)"
                 self._stage_state("script", "PASSED", detail)
 
+            if seed_pillar == "story" and story_blueprint is not None and not is_manual_mode:
+                story_qa = evaluate_story_qa(story_blueprint, script=script, research=research)
+                sqa_path = self.job_dir / "story_qa.json"
+                write_json(sqa_path, story_qa)
+                self._add_artifact("story_qa", sqa_path)
+                if not self.demo and not story_qa.get("passed"):
+                    raise ProductionError(
+                        "script",
+                        "Story QA blocked production due to epistemic or narrative structure failure.",
+                        error_type="QualityGate",
+                        report=story_qa,
+                    )
+
             # --- 05 Creative Director (storyboard) ------------------------
             storyboard_payload = {
                 "idea": scout,
                 "script": script,
+                **({"story_blueprint": story_blueprint} if story_blueprint else {}),
                 "target_duration_seconds": policy["target_seconds"],
                 "target_duration_min_seconds": policy["min_seconds"],
                 "target_duration_max_seconds": policy["max_seconds"],
