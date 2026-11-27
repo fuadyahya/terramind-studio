@@ -220,13 +220,44 @@ RULES
         return output
 
     @staticmethod
+    def _split_narration_for_scenes(
+        script: dict,
+        narration: str,
+        max_scenes: int,
+    ) -> list[str]:
+        """Partition narration verbatim across up to ``max_scenes`` scenes.
+
+        Reuses balanced ``script['segments']`` whenever it matches ``narration``
+        verbatim; otherwise delegates to ``core.storytelling.build_script_segments``
+        so short opening hooks are never stranded in an isolated <6-word scene.
+        """
+        max_scenes = max(1, int(max_scenes or 1))
+        raw_segs = script.get("segments") if isinstance(script, dict) else None
+        if isinstance(raw_segs, list) and raw_segs:
+            seg_texts = [
+                str(s.get("text") or "").strip()
+                for s in raw_segs
+                if isinstance(s, dict) and str(s.get("text") or "").strip()
+            ]
+            if (
+                seg_texts
+                and len(seg_texts) <= max_scenes
+                and " ".join(" ".join(seg_texts).split()) == " ".join(narration.split())
+            ):
+                return seg_texts
+
+        from core.storytelling import build_script_segments
+        built = build_script_segments(narration, scene_count=max_scenes)
+        groups = [str(s.get("text") or "").strip() for s in built if str(s.get("text") or "").strip()]
+        return groups or [narration]
+
+    @classmethod
     def _preserve_script_narration(
+        cls,
         output: dict,
         payload: dict,
     ) -> dict:
         """Replace model-written scene narration with exact script segments."""
-        import re
-
         if not isinstance(output, dict):
             raise TypeError("Creative Director must return a dictionary.")
 
@@ -243,26 +274,8 @@ RULES
         if not all(isinstance(scene, dict) for scene in scenes):
             return output
 
-        # Split only at sentence boundaries. Whitespace differences are
-        # normalized later by the handoff validator.
-        sentences = [
-            item.strip()
-            for item in re.split(r"(?<=[.!?])\s+", narration)
-            if item.strip()
-        ]
-
-        if not sentences:
-            sentences = [narration]
-
-        # Never create empty narration scenes. Each group is contiguous
-        # and preserves the original sentence order.
-        scene_count = min(len(scenes), len(sentences))
-
-        groups = []
-        for index in range(scene_count):
-            first = index * len(sentences) // scene_count
-            last = (index + 1) * len(sentences) // scene_count
-            groups.append(" ".join(sentences[first:last]))
+        groups = cls._split_narration_for_scenes(script, narration, len(scenes))
+        scene_count = min(len(scenes), len(groups))
 
         for index, scene in enumerate(scenes):
             if index < scene_count:
@@ -388,24 +401,8 @@ RULES
         if not narration:
             narration = topic
 
-        # Split narration into sentences while preserving their order.
-        sentences = [
-            item.strip()
-            for item in re.split(r"(?<=[.!?])\s+", narration)
-            if item.strip()
-        ]
-
-        # Create up to six contiguous, balanced scene groups.
-        scene_count = min(6, len(sentences))
-        groups = []
-
-        if scene_count:
-            for index in range(scene_count):
-                first = index * len(sentences) // scene_count
-                last = (index + 1) * len(sentences) // scene_count
-                groups.append(sentences[first:last])
-        else:
-            groups = [[narration]]
+        group_texts = self._split_narration_for_scenes(script, narration, 6)
+        groups = [[g] for g in group_texts] if group_texts else [[narration]]
 
         target_duration = float(
             payload.get("target_duration_seconds", 80.0)

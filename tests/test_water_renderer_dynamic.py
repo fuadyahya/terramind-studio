@@ -163,12 +163,16 @@ class MotifClassificationTests(unittest.TestCase):
                         "Sea turtles navigate the ocean using magnetic cues."),
             "history": ("How Did the Silk Road Shape Empires?",
                         "Caravan crossing the silk road toward the empire."),
+            "space": ("How Do Satellites Stay in Orbit?",
+                      "Satellites orbit Earth in vacuum above the atmosphere."),
             "technology": ("Why Do Smartphones Overheat?",
                            "Smartphone battery thermal runaway while charging."),
             "psychology": ("Why Do We Dream?",
                            "Dream memory replay during deep sleep."),
             "phenomena": ("Why Does the Aurora Appear?",
                           "Aurora appear, drawn large across the panel."),
+            "story": ("The Lighthouse Keeper's Lantern",
+                      "Coastal lighthouse lantern guiding ships across ocean waves."),
         }
         for pillar in pillars:
             title, text = representative[pillar]

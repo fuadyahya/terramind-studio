@@ -514,14 +514,15 @@ class PillarRoutingAndIdentityTests(unittest.TestCase):
         settings = json.loads((ROOT / "config" / "settings.json").read_text())
         pillars = settings["content_pillars"]
         self.assertEqual(pillars,
-                         ["science", "history", "technology", "psychology",
-                          "phenomena"])
+                         ["science", "history", "space", "psychology",
+                          "phenomena", "story"])
         examples = {
             "science": "How Do Sea Turtles Navigate Across Entire Oceans?",
             "history": "How Did the Printing Press Change History?",
-            "technology": "Why Do Smartphones Overheat?",
+            "space": "Why Do Black Holes Bend Starlight in Space?",
             "psychology": "Why Do We Dream?",
             "phenomena": "Why Does the Aurora Appear Over Polar Skies?",
+            "story": "The Lighthouse Keeper's Lantern (Folklore)",
         }
         self.assertEqual(sorted(examples), sorted(pillars))
         for pillar, topic in examples.items():
@@ -549,9 +550,9 @@ class PillarRoutingAndIdentityTests(unittest.TestCase):
 
     def test_astronomy_topics_keep_their_own_plate_identity(self):
         pillar = StudioDirector._infer_pillar("Why Is Space Silent?")
-        self.assertEqual(pillar, "science")
+        self.assertEqual(pillar, "space")
         self.assertEqual(ep.resolve_identity(pillar, "Why Is Space Silent?"),
-                         ("SPACE STUDIES", "ASTRONOMY"))
+                         ("SPACE STUDIES", "COSMOS & ASTRONOMY"))
 
     def test_identity_is_episode_specific_for_every_pillar(self):
         cases = [
@@ -623,7 +624,7 @@ class PillarRoutingAndIdentityTests(unittest.TestCase):
         self.assertEqual(ep.resolve_identity("cooking", "T"),
                          ("SCIENCE STUDIES", "NATURAL SCIENCE"))
         self.assertEqual(ep.resolve_identity("space", "Why Is Space Silent?"),
-                         ("SPACE STUDIES", "ASTRONOMY"))
+                         ("SPACE STUDIES", "COSMOS & ASTRONOMY"))
 
     def test_built_episode_carries_the_resolved_identity(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -3539,29 +3539,29 @@ def build(dest, episode=None):
                     loc_s = max(0.0, g_s - sc_start_s)
                     return _render_cinematic_shot_frame(bd, episode, rs_ref, s_idx, sh_dict, 0.5, loc_s, g_s)
 
-                # Preserve semantic-planned declarative shots so uniqueness redesign can NEVER
-                # overwrite a validated `semantic:` SceneGraph with an unrelated generic archetype!
+                # Preserve semantic-planned shots so uniqueness redesign can NEVER
+                # overwrite a validated SceneGraph with an unrelated generic archetype!
+                _semantic_preserve_keys = (
+                    "shot_renderer", "scene_graph", "semantic_alignment",
+                    "generation_method", "environment", "main_subject",
+                    "focal_object", "visual_concept", "visual_tag",
+                    "visual_mode", "lowpoly_model", "legacy_composition",
+                )
                 _pre_semantic_shots = {
-                    str(sh.get('shot_id') or ''): (
-                        sh.get('shot_renderer'), sh.get('scene_graph'), sh.get('semantic_alignment'),
-                        sh.get('generation_method'), sh.get('environment'), sh.get('main_subject'),
+                    str(sh.get("shot_id") or ""): {k: sh.get(k) for k in _semantic_preserve_keys}
+                    for sh in (episode["cinematic_storyboard"].get("shots") or [])
+                    if isinstance(sh, dict) and (
+                        str(sh.get("shot_renderer") or "").startswith("semantic:")
+                        or sh.get("scene_graph") is not None
                     )
-                    for sh in (episode['cinematic_storyboard'].get('shots') or [])
-                    if isinstance(sh, dict) and str(sh.get('shot_renderer') or '').startswith('semantic:')
                 }
                 uniqueness_audit = uniq_mod.enforce_episode_uniqueness(
                     episode, render_shot_preview=_preview_shot, max_passes=3,
                 )
-                for sh in (episode['cinematic_storyboard'].get('shots') or []):
-                    sid = str(sh.get('shot_id') or '') if isinstance(sh, dict) else ''
+                for sh in (episode["cinematic_storyboard"].get("shots") or []):
+                    sid = str(sh.get("shot_id") or "") if isinstance(sh, dict) else ""
                     if sid in _pre_semantic_shots:
-                        r_orig, sg_orig, al_orig, gm_orig, env_orig, subj_orig = _pre_semantic_shots[sid]
-                        sh['shot_renderer'] = r_orig
-                        sh['scene_graph'] = sg_orig
-                        sh['semantic_alignment'] = al_orig
-                        sh['generation_method'] = gm_orig
-                        sh['environment'] = env_orig
-                        sh['main_subject'] = subj_orig
+                        sh.update(_pre_semantic_shots[sid])
                 # Sync any redesigned shots back into per-scene visual_plan lists (handles deserialized episodes)
                 by_shot_id = {
                     str(sh.get('shot_id') or ''): sh
@@ -3855,4 +3855,5 @@ def build(dest, episode=None):
         write_json(dest / 'qa.json', qa)
         movie.replace(dest / 'film.mp4')
         asset_manager.cleanup_temp_artifacts(dest)
+        asset_manager.cleanup_stale_temp_dirs(dest, max_age_seconds=3600.0)
     return scenes

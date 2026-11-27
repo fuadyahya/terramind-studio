@@ -290,6 +290,21 @@ def attach_semantic_plan_to_episode(
             encoding="utf-8",
         )
 
+    def _sync_semantic_shot_fields(sh: dict[str, Any], sg: SceneGraph, seg: Any) -> None:
+        sh["is_generic_fallback"] = False
+        sh["visual_mode"] = str(getattr(sg, "visual_mode", "2d_motion"))
+        sh["lowpoly_model"] = getattr(sg, "lowpoly_model", None)
+        sh["environment"] = sg.environment.environment_id
+        sh["main_subject"] = seg.primary_concept.concept.replace("_", " ")
+        sh["focal_object"] = (
+            str(sg.objects[0].object_type or sg.objects[0].primitive)
+            if sg.objects
+            else seg.primary_concept.concept
+        )
+        sh["visual_concept"] = f"{seg.primary_concept.concept.replace('_', ' ')} ({sg.environment.environment_id})"
+        sh["visual_tag"] = seg.primary_concept.concept.replace("_", " ").upper()[:28]
+        sh["legacy_composition"] = None
+
     selection_rows: list[dict[str, Any]] = []
     if shots and len(shots) == len(scene_graphs):
         for sh, seg, sg in zip(shots, plan.segments, scene_graphs):
@@ -308,22 +323,18 @@ def attach_semantic_plan_to_episode(
             is_legacy_composed = orig_r.startswith("composed:")
             use_declarative = (
                 str(getattr(sg, "visual_mode", "2d_motion")) == "lowpoly_3d"
-                or (specialized_family is None and (sg.specialized_renderer is None or is_legacy_composed))
+                or (specialized_family is None and sg.specialized_renderer is None)
                 or neg_violation
             )
 
             if use_declarative:
                 sh["shot_renderer"] = f"semantic:{sg.scene_id}"
-                sh["is_generic_fallback"] = False
                 sh["generation_method"] = (
                     "lowpoly_3d_declarative"
                     if str(getattr(sg, "visual_mode", "2d_motion")) == "lowpoly_3d"
                     else "universal_semantic_declarative"
                 )
-                sh["visual_mode"] = str(getattr(sg, "visual_mode", "2d_motion"))
-                sh["lowpoly_model"] = getattr(sg, "lowpoly_model", None)
-                sh["environment"] = sg.environment.environment_id
-                sh["main_subject"] = seg.primary_concept.concept.replace("_", " ")
+                _sync_semantic_shot_fields(sh, sg, seg)
                 sh["semantic_override_reason"] = (
                     "negative_compatibility_blocked"
                     if neg_violation
@@ -334,11 +345,12 @@ def attach_semantic_plan_to_episode(
                     sg.resolution_strategy = "composed_primitive"
             elif sg.specialized_renderer and (specialized_family is None or is_legacy_composed):
                 sh["shot_renderer"] = sg.specialized_renderer
+                _sync_semantic_shot_fields(sh, sg, seg)
             elif specialized_family is not None and not sg.specialized_renderer:
                 if is_legacy_composed:
                     sh["shot_renderer"] = f"semantic:{sg.scene_id}"
-                    sh["is_generic_fallback"] = False
                     sh["generation_method"] = "universal_semantic_declarative"
+                    _sync_semantic_shot_fields(sh, sg, seg)
                     sg.resolution_strategy = "composed_primitive"
                 else:
                     # Specialized topic shot using an Atlas/cinematic_2d renderer outside registry subset:

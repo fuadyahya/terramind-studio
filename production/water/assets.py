@@ -271,11 +271,33 @@ def cleanup_temp_artifacts(job_dir: Path) -> list[str]:
     return removed
 
 
+def cleanup_stale_temp_dirs(jobs_root: Path, *, max_age_seconds: float = 3600.0) -> list[str]:
+    """Remove leftover crashed render `tmp*` staging directories older than `max_age_seconds`."""
+    import shutil
+    import time
+
+    root = Path(jobs_root)
+    removed: list[str] = []
+    if not root.is_dir():
+        return removed
+    now = time.time()
+    for p in root.rglob("tmp*"):
+        if p.is_dir() and not p.is_symlink():
+            try:
+                if (now - p.stat().st_mtime) >= max(0.0, float(max_age_seconds)):
+                    shutil.rmtree(p, ignore_errors=True)
+                    removed.append(str(p))
+            except OSError:
+                pass
+    return removed
+
+
 __all__ = [
     "ASSETS_DIRNAME",
     "EXPECTED_ART_SIZE",
     "EXPECTED_PLATE_SIZE",
     "MANIFEST_FILENAME",
+    "cleanup_stale_temp_dirs",
     "cleanup_temp_artifacts",
     "register_scene_assets",
     "save_image_atomic",

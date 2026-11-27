@@ -67,6 +67,11 @@ GLOBAL_NEGATIVE_RULES: tuple[tuple[str, str, str], ...] = (
     ("modern_machinery", "historical_environment", "Modern machinery is incompatible with ancient historical environments"),
     ("offshore_platform", "historical_environment", "Modern offshore oil platform is anachronistic in historical scenes"),
     ("semiconductor_device", "historical_environment", "Microchips are anachronistic in ancient historical scenes"),
+    ("seismic_wave", "water_body", "Seismic P/S rock waves cannot depict ocean currents or hydrological water bodies"),
+    ("tectonic_fault", "water_body", "Tectonic crustal fault rupture cannot depict ocean currents or hydrological water bodies"),
+    ("urban_building", "water_body", "Urban earthquake building sway cannot depict ocean currents or hydrological water bodies"),
+    ("seismic_wave", "acoustic_wave", "Seismic P/S rock waves cannot depict airborne acoustic waves"),
+    ("tectonic_fault", "acoustic_wave", "Tectonic fault rupture cannot depict airborne acoustic waves"),
 )
 
 
@@ -181,14 +186,18 @@ class SemanticAssetRegistry:
                 rejection_reasons=[f"Domain mismatch: asset supports {asset.domain_compatibility}, need '{req_domain}'"],
             )
 
-        # 2. Concept compatibility
+        # 2. Concept compatibility (exclude generic process glue words from partial concept matches)
+        _generic_concept_tokens = {
+            "and", "or", "of", "the", "in", "to", "vs",
+            "wave", "propagation", "process", "system", "flow", "motion", "story", "progression",
+        }
         if req_concept in asset.supported_concepts:
             score += 6.0
             reasons.append(f"exact_concept:{req_concept}")
         else:
-            concept_tokens = set(req_concept.split("_"))
+            concept_tokens = set(req_concept.split("_")) - _generic_concept_tokens
             for sc in asset.supported_concepts:
-                overlap = concept_tokens & set(sc.split("_"))
+                overlap = concept_tokens & (set(sc.split("_")) - _generic_concept_tokens)
                 if len(overlap) >= 2:
                     score += 3.0
                     reasons.append(f"partial_concept:{sc}")

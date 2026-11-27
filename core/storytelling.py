@@ -271,13 +271,35 @@ def build_script_segments(
 
     count = max(1, min(int(scene_count or 6), len(sentences)))
     roles = ("opening", "setup", "mechanism", "reveal", "perspective", "closing")
-    total_words = max(1, sum(len(s.split()) for s in sentences))
+    sent_words = [max(1, len(s.split())) for s in sentences]
+    total_words = max(1, sum(sent_words))
 
+    # Balance sentences by cumulative word budget so an opening question like
+    # "Why Does Ice Float on Water?" (6 words) groups cleanly with its immediate
+    # setup sentence instead of creating a 5-word scene that fails Hook QA.
     segments: list[dict[str, Any]] = []
+    cur = 0
     for idx in range(count):
-        first = idx * len(sentences) // count
-        last = (idx + 1) * len(sentences) // count
-        seg_text = " ".join(sentences[first:last]).strip()
+        remaining_slots = count - idx
+        if remaining_slots == 1:
+            end = len(sentences)
+        else:
+            rem_words = sum(sent_words[cur:])
+            target_w = rem_words / remaining_slots
+            end = cur + 1
+            acc = sent_words[cur]
+            max_end = len(sentences) - (remaining_slots - 1)
+            min_opening = 8 if (idx == 0 and rem_words >= 12) else 0
+            while end < max_end:
+                nxt_w = sent_words[end]
+                # Keep full-length scripts balanced without splitting a tiny 4-sentence fixture awkwardly
+                if (min_opening and acc < min_opening) or abs((acc + nxt_w) - target_w) <= abs(acc - target_w):
+                    acc += nxt_w
+                    end += 1
+                else:
+                    break
+        seg_text = " ".join(sentences[cur:end]).strip()
+        cur = end
         wc = len(seg_text.split())
         est_s = round(max(3.0, float(target_duration_seconds) * (wc / total_words)), 2)
         explicit = (

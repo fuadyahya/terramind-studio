@@ -349,10 +349,11 @@ def render_lowpoly_3d_scene(
     t: float,
     *,
     camera_movement: str = "orbit",
+    visual_stage: str = "establish",
     width: int = 720,
     height: int = 1280,
 ) -> dict[str, Any]:
-    """Project & rasterize a faceted 3D low-poly model into `im` with real 3D camera motion."""
+    """Project & rasterize a faceted 3D low-poly model into `im` with stage-specific 3D camera framing."""
     mesh = LOWPOLY_3D_MODELS.get(model_name) or LOWPOLY_3D_MODELS["lowpoly_earth_globe"]
     verts = mesh["vertices"]
     faces = mesh["faces"]
@@ -361,20 +362,32 @@ def render_lowpoly_3d_scene(
     u = max(0.0, min(1.0, float(t)))
     ease_u = u * u * (3.0 - 2.0 * u)
 
+    # Stage-specific 3D framing (distance, pitch, yaw offset) so cutaway vs micro_mechanism
+    # vs establish produce genuinely distinct 3D perspective & scale even on spherical meshes.
+    stage_framing: dict[str, tuple[float, float, float]] = {
+        "establish": (4.05, 15.0, 0.0),
+        "zoom_detail": (3.25, 22.0, 28.0),
+        "cutaway": (3.85, 38.0, -36.0),
+        "force_flow": (3.45, 9.0, 48.0),
+        "micro_mechanism": (2.55, -18.0, 84.0),
+        "synthesis": (4.20, 26.0, 118.0),
+    }
+    base_dist, base_pitch, yaw_off = stage_framing.get(str(visual_stage or "establish"), (3.65, 17.0, 0.0))
+
     # True 3D camera orientation & dolly animation
     mv = str(camera_movement or "orbit").lower()
     if "pan_right" in mv:
-        yaw_deg = -26.0 + 52.0 * ease_u
-        pitch_deg = 18.0 + 4.0 * math.sin(ease_u * math.pi)
-        dist = 3.65
+        yaw_deg = yaw_off - 26.0 + 52.0 * ease_u
+        pitch_deg = base_pitch + 4.0 * math.sin(ease_u * math.pi)
+        dist = base_dist
     elif "push" in mv or "zoom" in mv:
-        yaw_deg = 22.0 + 38.0 * ease_u
-        pitch_deg = 16.0 + 6.0 * ease_u
-        dist = 3.95 - 0.72 * ease_u
+        yaw_deg = yaw_off + 22.0 + 38.0 * ease_u
+        pitch_deg = base_pitch + 6.0 * ease_u
+        dist = max(2.2, base_dist - 0.65 * ease_u)
     else:
-        yaw_deg = 18.0 + 68.0 * ease_u
-        pitch_deg = 17.0 + 5.0 * math.sin(ease_u * math.pi)
-        dist = 3.65 - 0.22 * math.sin(ease_u * math.pi)
+        yaw_deg = yaw_off + 18.0 + 68.0 * ease_u
+        pitch_deg = base_pitch + 5.0 * math.sin(ease_u * math.pi)
+        dist = max(2.2, base_dist - 0.22 * math.sin(ease_u * math.pi))
 
     ry = math.radians(yaw_deg)
     rx = math.radians(pitch_deg)

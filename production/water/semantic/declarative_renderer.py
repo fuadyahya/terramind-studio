@@ -480,14 +480,45 @@ def _draw_primitive_object(
         d.line((cx - 120, cy, cx + 120, cy), fill=acc, width=6)
         d.polygon([(cx + 128, cy), (cx + 106, cy - 12), (cx + 106, cy + 12)], fill=acc)
     else:
-        # Neutral explanatory concept nodes (conservative, clean, never off-subject)
-        for ni, ox in enumerate((-175, 0, 175)):
+        # Structured layered editorial concept diagram (clear depth planes + directional causal flow)
+        panel_l, panel_r = cx - 258, cx + 258
+        panel_t, panel_b = cy - 122, cy + 128
+        d.rounded_rectangle(
+            (panel_l, panel_t, panel_r, panel_b),
+            radius=22,
+            fill=(16, 26, 38, 190),
+            outline=_hex_rgba(pal["primary"], 115),
+            width=2,
+        )
+        # Background reference grid & baseline horizon rule
+        for gy in (cy - 54, cy + 54):
+            d.line((panel_l + 22, gy, panel_r - 22, gy), fill=_hex_rgba(pal["grid"], 140), width=2)
+        d.line((panel_l + 18, panel_b - 22, panel_r - 18, panel_b - 22), fill=sec, width=3)
+        for tick_x in range(int(panel_l + 36), int(panel_r - 30), 64):
+            d.line((tick_x, panel_b - 30, tick_x, panel_b - 14), fill=prim, width=2)
+
+        node_xs = (-172, 0, 172)
+        for ni, ox in enumerate(node_xs):
             nx = cx + ox
-            pulse = 1.0 + 0.08 * math.sin(t * 6.0 + ni)
-            nr = 46 * pulse
-            d.ellipse((nx - nr, cy - nr, nx + nr, cy + nr), fill=surf, outline=sec if ni == 1 else prim, width=4)
+            pulse = 1.0 + 0.06 * math.sin(t * 6.0 + ni * 1.1)
+            nr = 50 * pulse
+            # Outer stepped octagonal/hex frame + inner luminous core ring
+            hex_pts = [
+                (nx + (nr + 8) * math.cos(k * math.pi / 3.0), cy + (nr + 8) * math.sin(k * math.pi / 3.0))
+                for k in range(6)
+            ]
+            d.polygon(hex_pts, fill=(22, 36, 52, 235), outline=_hex_rgba(pal["secondary"] if ni == 1 else pal["primary"], 200))
+            d.ellipse((nx - nr * 0.72, cy - nr * 0.72, nx + nr * 0.72, cy + nr * 0.72), fill=surf, outline=sec if ni == 1 else acc, width=4)
+            d.ellipse((nx - 14, cy - 14, nx + 14, cy + 14), fill=sec if ni == 1 else prim, outline=ink, width=2)
+            # Step sub-bars anchored below each node for layered foreground structure
+            d.rounded_rectangle((nx - 34, cy + nr + 16, nx + 34, cy + nr + 26), radius=4, fill=prim if ni != 1 else sec)
             if ni < 2:
-                d.line((nx + nr + 6, cy, nx + 175 - nr - 6, cy), fill=sec, width=4)
+                x_start = nx + nr + 12
+                x_end = cx + node_xs[ni + 1] - nr - 12
+                ikit.draw_causal_arrow(d, x_start, cy, x_end, cy, sec, width=5, progress=1.0)
+                u_dot = (t * 1.4 + ni * 0.4) % 1.0
+                px_dot = x_start + (x_end - x_start) * u_dot
+                d.ellipse((px_dot - 6, cy - 6, px_dot + 6, cy + 6), fill=acc, outline=ink, width=2)
 
     return (dx, dy)
 
@@ -524,6 +555,7 @@ def render_scene_graph(
             palette,
             t,
             camera_movement=scene_graph.camera.movement,
+            visual_stage=stage,
             width=width,
             height=height,
         )
