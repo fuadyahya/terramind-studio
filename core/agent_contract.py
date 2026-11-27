@@ -209,6 +209,30 @@ CANONICAL_AGENT_CONTRACTS: dict[str, AgentContract] = {
         local_fallback_allowed=True,
         checkpoint_stage_id="04a_story_blueprint",
     ),
+    "PostScriptFactCheckQA": AgentContract(
+        name="PostScriptFactCheckQA",
+        version="2.0",
+        capability="post_script_dossier_audit",
+        required_input_keys=("script",),
+        required_output_any=("passed", "status", "grounded_claim_ratio"),
+        timeout_seconds=30,
+        retry_limit=1,
+        primary_provider="deterministic",
+        local_fallback_allowed=True,
+        checkpoint_stage_id="04b_post_script_fact_check",
+    ),
+    "CreativeOrchestrator": AgentContract(
+        name="CreativeOrchestrator",
+        version="2.0",
+        capability="multi_agent_dag_routing",
+        required_input_keys=("topic",),
+        required_output_any=("dag", "contracts", "stages_summary"),
+        timeout_seconds=30,
+        retry_limit=1,
+        primary_provider="deterministic",
+        local_fallback_allowed=True,
+        checkpoint_stage_id="agent_execution_report",
+    ),
 }
 
 
@@ -233,6 +257,9 @@ def get_agent_contract(agent_name: str) -> AgentContract | None:
         "voicedirector": "VoiceDirector",
         "storyarchitect": "StoryArchitect",
         "story": "StoryArchitect",
+        "postscriptfactcheckqa": "PostScriptFactCheckQA",
+        "postscriptqa": "PostScriptFactCheckQA",
+        "creativeorchestrator": "CreativeOrchestrator",
     }
     key = aliases.get(low)
     return CANONICAL_AGENT_CONTRACTS.get(key) if key else None

@@ -60,6 +60,7 @@ from agents import (
     VoiceDirector,
 )
 from agents.story_architect import StoryArchitect
+from core.creative_orchestrator import build_agent_execution_report, verify_script_against_dossier
 from core.story_engine import build_story_blueprint, classify_story_request, evaluate_story_qa
 from core.agent_contract import classify_runtime_failure, validate_agent_output
 from core.approval_integrity import atomic_write_json
@@ -1542,6 +1543,25 @@ class ScreeningRoomPipeline:
                         report=story_qa,
                     )
 
+            if not is_manual_mode:
+                post_fc = verify_script_against_dossier(
+                    script,
+                    research,
+                    fact_check,
+                    pillar=seed_pillar,
+                    story_blueprint=story_blueprint,
+                )
+                pfc_path = self.job_dir / "04b_post_script_fact_check.json"
+                write_json(pfc_path, post_fc)
+                self._add_artifact("04b_post_script_fact_check", pfc_path)
+                if not self.demo and not post_fc.get("passed"):
+                    raise ProductionError(
+                        "script",
+                        "Post-Script Fact-Check QA blocked production due to contradicted or ungrounded script claims.",
+                        error_type="QualityGate",
+                        report=post_fc,
+                    )
+
             # --- 05 Creative Director (storyboard) ------------------------
             storyboard_payload = {
                 "idea": scout,
@@ -2220,6 +2240,10 @@ class ScreeningRoomPipeline:
                     stale_err.replace(self.job_dir / "error_previous_attempt.json")
                 except OSError:
                     stale_err.unlink(missing_ok=True)
+            self._write_status()
+            agent_exec_path = self.job_dir / "agent_execution_report.json"
+            atomic_write_json(agent_exec_path, build_agent_execution_report(self.job_dir, self.status))
+            self._add_artifact("agent_execution_report", agent_exec_path)
             self._write_status()
             self.log.info("Job %s VERIFIED in %.1fs", job_id,
                           time.perf_counter() - started)
