@@ -30,6 +30,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -149,10 +150,14 @@ class TextPreprocessor:
         *,
         pronunciation_notes: Optional[list[str]] = None,
         pronunciation_map: Optional[dict[str, str]] = None,
+        use_pronunciation_dictionary: bool = False,
     ) -> str:
         """Return cleaned, TTS-ready version of *text*."""
         if not text:
             return ""
+        if use_pronunciation_dictionary:
+            from core.voice_audio_engine import apply_pronunciation_dictionary
+            text = apply_pronunciation_dictionary(text)
 
         # 1. Normalise Unicode whitespace
         text = re.sub(r"[\u00a0\u2009\u202f\u3000]+", " ", text)
@@ -268,7 +273,8 @@ class AudioEngine:
         self.frames_after_eos = int(frames_after_eos) if frames_after_eos is not None else None
         self.sampler_decode_steps = int(sampler_decode_steps) if sampler_decode_steps is not None else None
         self.preprocessor = TextPreprocessor()
-        self._pocket_tts_cli = shutil.which("pocket-tts")
+        _sibling_cli = Path(sys.executable).parent / "pocket-tts"
+        self._pocket_tts_cli = shutil.which("pocket-tts") or (str(_sibling_cli) if _sibling_cli.is_file() else None)
 
     # ------------------------------------------------------------------
     # Public API
