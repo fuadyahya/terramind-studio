@@ -14,6 +14,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from production.water import cinematic_2d
 from production.water.semantic import design_tokens as dtok, illustration_kit as ikit, motion_graphics as mgraph
+from production.water.semantic.lowpoly_3d import render_lowpoly_3d_scene, select_lowpoly_model
 from production.water.semantic.presenter import PresenterState, render_presenter
 from production.water.semantic.scene_graph import SceneGraph, SceneObject
 
@@ -510,8 +511,25 @@ def render_scene_graph(
     d = ImageDraw.Draw(im, "RGBA")
     stage = str(getattr(scene_graph, "visual_stage", "establish") or "establish")
 
-    # 1. Delegate to validated specialized Atlas/Illustrated renderer when bound
-    if scene_graph.specialized_renderer:
+    # 1. Genuine Low-Poly 3D shot mode (target 30% of episode runtime)
+    vis_mode = str(getattr(scene_graph, "visual_mode", "2d_motion") or "2d_motion")
+    if vis_mode == "lowpoly_3d":
+        _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
+        model_name = getattr(scene_graph, "lowpoly_model", None) or select_lowpoly_model(
+            scene_graph.environment.domain, scene_graph.concept, scene_graph.narration
+        )
+        render_lowpoly_3d_scene(
+            im,
+            model_name,
+            palette,
+            t,
+            camera_movement=scene_graph.camera.movement,
+            width=width,
+            height=height,
+        )
+        d = ImageDraw.Draw(im, "RGBA")
+    # 2. Delegate to validated specialized Atlas/Illustrated renderer when bound (2D mode)
+    elif scene_graph.specialized_renderer:
         _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
         cinematic_2d.render_cinematic_shot(
             d,
@@ -521,27 +539,27 @@ def render_scene_graph(
             shot_idx,
         )
         return im
+    else:
+        # 3. Compose directly from V2.1-calibrated environment + ordered 2D layers + relationships + camera
+        _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
+        ikit.draw_soft_shadow(im, (width * 0.16, height * 0.62, width * 0.84, height * 0.70), radius=18, alpha=95)
+        d = ImageDraw.Draw(im, "RGBA")
 
-    # 2. Compose directly from V2.1-calibrated environment + ordered layers + relationships + camera
-    _draw_environment(im, d, scene_graph.environment.environment_id, scene_graph.environment.domain, palette, width, height, t, stage=stage)
-    ikit.draw_soft_shadow(im, (width * 0.16, height * 0.62, width * 0.84, height * 0.70), radius=18, alpha=95)
-    d = ImageDraw.Draw(im, "RGBA")
-
-    # Stage + composition-specific framing scale so consecutive shots evolve visually
-    comp_type = str(getattr(scene_graph, "composition_type", "wide_establishing") or "wide_establishing")
-    stage_scale = {"establish": 0.94, "zoom_detail": 1.12, "cutaway": 1.04, "force_flow": 1.02, "micro_mechanism": 1.16, "synthesis": 0.96}.get(stage, 1.0)
-    comp_scale = {"wide_establishing": 0.95, "environmental_perspective": 0.98, "medium_subject": 1.06, "macro_detail": 1.14, "structural_detail": 1.10, "cross_sectional_cutaway": 1.05, "side_view": 1.02, "tracking_shot": 1.04, "overhead_view": 0.96, "conceptual_diagram": 1.02, "full_scene_synthesis": 0.94}.get(comp_type, 1.0)
-    parent_offsets: dict[str, tuple[float, float]] = {}
-    for obj in sorted(scene_graph.objects, key=lambda o: o.layer):
-        cdx, cdy, csc = _camera_offset(
-            scene_graph.camera.movement,
-            t,
-            obj.layer,
-            scene_graph.camera.intensity,
-            scene_graph.camera.parallax_strength,
-        )
-        off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc * stage_scale * comp_scale, parent_offsets, stage=stage, composition_type=comp_type)
-        parent_offsets[obj.id] = off
+        # Stage + composition-specific framing scale so consecutive shots evolve visually
+        comp_type = str(getattr(scene_graph, "composition_type", "wide_establishing") or "wide_establishing")
+        stage_scale = {"establish": 0.94, "zoom_detail": 1.12, "cutaway": 1.04, "force_flow": 1.02, "micro_mechanism": 1.16, "synthesis": 0.96}.get(stage, 1.0)
+        comp_scale = {"wide_establishing": 0.95, "environmental_perspective": 0.98, "medium_subject": 1.06, "macro_detail": 1.14, "structural_detail": 1.10, "cross_sectional_cutaway": 1.05, "side_view": 1.02, "tracking_shot": 1.04, "overhead_view": 0.96, "conceptual_diagram": 1.02, "full_scene_synthesis": 0.94}.get(comp_type, 1.0)
+        parent_offsets: dict[str, tuple[float, float]] = {}
+        for obj in sorted(scene_graph.objects, key=lambda o: o.layer):
+            cdx, cdy, csc = _camera_offset(
+                scene_graph.camera.movement,
+                t,
+                obj.layer,
+                scene_graph.camera.intensity,
+                scene_graph.camera.parallax_strength,
+            )
+            off = _draw_primitive_object(d, obj, palette, width, height, t, cdx, cdy, csc * stage_scale * comp_scale, parent_offsets, stage=stage, composition_type=comp_type)
+            parent_offsets[obj.id] = off
 
     # Causal force/energy flow indicator overlay on force_flow stages
     if stage == "force_flow":

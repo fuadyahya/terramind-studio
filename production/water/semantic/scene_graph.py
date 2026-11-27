@@ -237,6 +237,8 @@ class SceneGraph:
     step_index: int = 0
     total_steps: int = 4
     section_pill: str = ""
+    visual_mode: str = "2d_motion"  # 2d_motion | lowpoly_3d
+    lowpoly_model: str | None = None
 
     def validate(self) -> list[str]:
         errs: list[str] = []
@@ -286,4 +288,6 @@ class SceneGraph:
             "step_index": int(self.step_index),
             "total_steps": int(self.total_steps),
             "section_pill": self.section_pill,
+            "visual_mode": str(self.visual_mode or "2d_motion"),
+            "lowpoly_model": self.lowpoly_model,
         }

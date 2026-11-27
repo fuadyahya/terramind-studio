@@ -128,6 +128,8 @@ def scene_graph_from_dict(data: dict[str, Any]) -> SceneGraph:
         step_index=int(data.get("step_index") or 0),
         total_steps=int(data.get("total_steps") or 4),
         section_pill=str(data.get("section_pill") or ""),
+        visual_mode=str(data.get("visual_mode") or "2d_motion"),
+        lowpoly_model=data.get("lowpoly_model"),
     )
 
 
@@ -266,6 +268,12 @@ def attach_semantic_plan_to_episode(
         registry=reg,
         job_id=dest_dir.name if dest_dir else None,
     )
+    if dest_dir is not None and isinstance(episode.get("visual_mode_ratio_report"), dict):
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        (dest_dir / "visual_mode_ratio_report.json").write_text(
+            json.dumps(episode["visual_mode_ratio_report"], indent=2),
+            encoding="utf-8",
+        )
     if dest_dir is not None and isinstance(episode.get("asset_intelligence_report"), list):
         dest_dir.mkdir(parents=True, exist_ok=True)
         (dest_dir / "asset_intelligence_report.json").write_text(
@@ -299,14 +307,21 @@ def attach_semantic_plan_to_episode(
             )
             is_legacy_composed = orig_r.startswith("composed:")
             use_declarative = (
-                (specialized_family is None and (sg.specialized_renderer is None or is_legacy_composed))
+                str(getattr(sg, "visual_mode", "2d_motion")) == "lowpoly_3d"
+                or (specialized_family is None and (sg.specialized_renderer is None or is_legacy_composed))
                 or neg_violation
             )
 
             if use_declarative:
                 sh["shot_renderer"] = f"semantic:{sg.scene_id}"
                 sh["is_generic_fallback"] = False
-                sh["generation_method"] = "universal_semantic_declarative"
+                sh["generation_method"] = (
+                    "lowpoly_3d_declarative"
+                    if str(getattr(sg, "visual_mode", "2d_motion")) == "lowpoly_3d"
+                    else "universal_semantic_declarative"
+                )
+                sh["visual_mode"] = str(getattr(sg, "visual_mode", "2d_motion"))
+                sh["lowpoly_model"] = getattr(sg, "lowpoly_model", None)
                 sh["environment"] = sg.environment.environment_id
                 sh["main_subject"] = seg.primary_concept.concept.replace("_", " ")
                 sh["semantic_override_reason"] = (

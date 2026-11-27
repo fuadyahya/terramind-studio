@@ -552,6 +552,7 @@ def plan_episode_scene_graphs(
         AssetRecord,
         SceneVisualSpec,
         evaluate_scene_narration_alignment,
+        seed_default_asset_catalog,
     )
 
     plan = analyze_episode_semantics(episode, shots=shots)
@@ -563,6 +564,7 @@ def plan_episode_scene_graphs(
 
     # Live Asset Intelligence Library (persists asset decisions & reuse counts in SQLite)
     ai_lib = AssetIntelligenceLibrary(db_path=asset_db_path)
+    seed_default_asset_catalog(ai_lib)
     resolved_job_id = str(job_id or episode.get("job_id") or episode.get("topic") or "episode_live")[:80]
     topic_str = str(episode.get("topic") or plan.topic or "")
     # Ensure recurring TerraMind presenter ("Aria") is registered as RECURRING_CHARACTER
@@ -678,6 +680,142 @@ def plan_episode_scene_graphs(
         scene_graphs.append(sg)
         if seg.selected_assets:
             prev_asset = seg.selected_assets[0]
+    assign_visual_modes_70_30(scene_graphs, default_domain=plan.inferred_domain)
     plan.human_review_required = any(s.human_review_required for s in plan.segments) or plan.overall_confidence < 0.60
     episode["asset_intelligence_report"] = episode_ai_records
+    episode["visual_mode_ratio_report"] = measure_visual_mode_ratio(scene_graphs)
     return plan, scene_graphs
+
+
+def assign_visual_modes_70_30(
+    scene_graphs: list[SceneGraph],
+    *,
+    default_domain: str = "science",
+    target_3d_ratio: float = 0.30,
+) -> dict[str, Any]:
+    """Assign 70% 2D (`65–75%`) and 30% Low-Poly 3D (`25–35%`) duration mix across shots."""
+    from production.water.semantic.lowpoly_3d import select_lowpoly_model
+
+    n = len(scene_graphs)
+    if n == 0:
+        return measure_visual_mode_ratio(scene_graphs)
+
+    durations = [max(0.5, float(sg.end_time) - float(sg.start_time)) for sg in scene_graphs]
+    total_dur = sum(durations) or 1.0
+    target_3d_dur = total_dur * target_3d_ratio
+
+    # Score candidate shots for 3D suitability (hero establish, cutaway, force_flow, micro_mechanism)
+    stage_pref = {
+        "micro_mechanism": 1.0,
+        "cutaway": 0.92,
+        "force_flow": 0.85,
+        "establish": 0.78,
+        "zoom_detail": 0.72,
+        "synthesis": 0.65,
+    }
+    scored_indices = sorted(
+        range(n),
+        key=lambda idx: (
+            stage_pref.get(scene_graphs[idx].visual_stage, 0.7)
+            + (0.12 if idx == 0 else 0.0)
+            + (0.08 if (idx % 3 == 1) else 0.0)
+        ),
+        reverse=True,
+    )
+
+    for sg in scene_graphs:
+        sg.visual_mode = "2d_motion"
+        sg.lowpoly_model = None
+
+    chosen_3d: set[int] = set()
+    cur_3d_dur = 0.0
+    # Greedy pass avoiding consecutive 3D shots first while staying strictly within <= 0.35
+    for allow_adj in (False, True):
+        for idx in scored_indices:
+            if idx in chosen_3d:
+                continue
+            if not allow_adj and ((idx - 1) in chosen_3d or (idx + 1) in chosen_3d):
+                continue
+            d_i = durations[idx]
+            new_ratio = (cur_3d_dur + d_i) / total_dur
+            cur_ratio = cur_3d_dur / total_dur
+            if new_ratio <= 0.35 and abs(new_ratio - target_3d_ratio) <= abs(cur_ratio - target_3d_ratio) + 0.03:
+                chosen_3d.add(idx)
+                cur_3d_dur += d_i
+            elif cur_ratio < 0.25 and new_ratio <= 0.35:
+                chosen_3d.add(idx)
+                cur_3d_dur += d_i
+        if 0.25 <= (cur_3d_dur / total_dur) <= 0.35:
+            break
+
+    # Deterministic 1-for-1 / bounded refinement so ratio lands strictly inside [0.25, 0.35] when achievable
+    if not (0.25 <= (cur_3d_dur / total_dur) <= 0.35) and n >= 3:
+        best_set: set[int] = set(chosen_3d)
+        best_err = abs((cur_3d_dur / total_dur) - target_3d_ratio) + (0.5 if (cur_3d_dur / total_dur) > 0.35 or (cur_3d_dur / total_dur) < 0.25 else 0.0)
+        # Try pairs and triples or single swaps sorted cleanly by duration closeness
+        for cand_idx in range(n):
+            r1 = durations[cand_idx] / total_dur
+            err1 = abs(r1 - target_3d_ratio) + (0.0 if 0.25 <= r1 <= 0.35 else 0.5)
+            if err1 < best_err:
+                best_err, best_set = err1, {cand_idx}
+            for cand2 in range(cand_idx + 1, n):
+                r2 = (durations[cand_idx] + durations[cand2]) / total_dur
+                adj_pen = 0.02 if (cand2 == cand_idx + 1) else 0.0
+                err2 = abs(r2 - target_3d_ratio) + adj_pen + (0.0 if 0.25 <= r2 <= 0.35 else 0.5)
+                if err2 < best_err:
+                    best_err, best_set = err2, {cand_idx, cand2}
+                if not (0.25 <= (sum(durations[k] for k in best_set) / total_dur) <= 0.35) and n >= 6:
+                    for cand3 in range(cand2 + 1, n):
+                        r3 = (durations[cand_idx] + durations[cand2] + durations[cand3]) / total_dur
+                        err3 = abs(r3 - target_3d_ratio) + (0.0 if 0.25 <= r3 <= 0.35 else 0.5)
+                        if err3 < best_err:
+                            best_err, best_set = err3, {cand_idx, cand2, cand3}
+        chosen_3d = best_set
+
+    # Edge fallback if timeline has >= 3 shots and zero 3D selected yet
+    if n >= 3 and not chosen_3d:
+        best = min(range(n), key=lambda i: abs((durations[i] / total_dur) - target_3d_ratio))
+        chosen_3d.add(best)
+
+    for idx in sorted(chosen_3d):
+        sg = scene_graphs[idx]
+        sg.visual_mode = "lowpoly_3d"
+        dom = getattr(sg.environment, "domain", default_domain) or default_domain
+        sg.lowpoly_model = select_lowpoly_model(dom, sg.concept, sg.narration)
+
+    return measure_visual_mode_ratio(scene_graphs)
+
+
+def measure_visual_mode_ratio(scene_graphs: list[SceneGraph]) -> dict[str, Any]:
+    """Measure exact duration breakdown between 2D Motion Graphics and Low-Poly 3D."""
+    d_2d = 0.0
+    d_3d = 0.0
+    modes: list[dict[str, Any]] = []
+    for sg in scene_graphs:
+        dur = max(0.5, float(sg.end_time) - float(sg.start_time))
+        vm = str(getattr(sg, "visual_mode", "2d_motion") or "2d_motion")
+        if vm == "lowpoly_3d":
+            d_3d += dur
+        else:
+            d_2d += dur
+        modes.append({
+            "scene_id": sg.scene_id,
+            "visual_mode": vm,
+            "lowpoly_model": getattr(sg, "lowpoly_model", None),
+            "duration_s": round(dur, 3),
+        })
+    tot = d_2d + d_3d
+    r2 = round(d_2d / tot, 4) if tot > 0 else 0.0
+    r3 = round(d_3d / tot, 4) if tot > 0 else 0.0
+    return {
+        "total_duration_s": round(tot, 3),
+        "duration_2d_s": round(d_2d, 3),
+        "duration_3d_s": round(d_3d, 3),
+        "ratio_2d": r2,
+        "ratio_3d": r3,
+        "within_target_band": (0.65 <= r2 <= 0.75) and (0.25 <= r3 <= 0.35),
+        "target_band": {"2d": [0.65, 0.75], "lowpoly_3d": [0.25, 0.35]},
+        "shot_count": len(scene_graphs),
+        "shots_3d": sum(1 for m in modes if m["visual_mode"] == "lowpoly_3d"),
+        "shot_modes": modes,
+    }

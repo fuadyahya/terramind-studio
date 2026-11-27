@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import sqlite3
 from dataclasses import asdict, dataclass, field
@@ -60,9 +61,43 @@ _DOMAIN_FAMILIES: dict[str, frozenset[str]] = {
     "roman_engineering": frozenset({"roman_engineering", "history", "architecture", "civil_engineering", "materials_science", "concrete"}),
     "structural_engineering": frozenset({"structural_engineering", "engineering", "civil_engineering", "bridges", "physics"}),
     "biology": frozenset({"biology", "botany", "photosynthesis", "ecology", "medicine"}),
-    "geology": frozenset({"geology", "seismic", "earthquakes", "volcanoes", "tectonics"}),
-    "psychology": frozenset({"psychology", "neuroscience", "cognition", "perception"}),
+    "geology": frozenset({"geology", "seismic", "earthquakes", "volcanoes", "tectonics", "phenomena"}),
+    "psychology": frozenset({"psychology", "neuroscience", "cognition", "perception", "human_environment"}),
+    "space": frozenset({"space", "astronomy", "astrophysics", "cosmos", "orbital"}),
+    "story": frozenset({"story", "drama", "folklore", "narrative", "parable", "biography"}),
 }
+
+_NON_ASTRONOMICAL_SPACE_PHRASES: tuple[str, ...] = (
+    "quiet space", "personal space", "office space", "safe space",
+    "breathing space", "living space", "mental space", "head space", "open space",
+)
+_COSMIC_TERMS: frozenset[str] = frozenset({
+    "orbit", "planet", "planets", "star", "stars", "galaxy", "galaxies", "cosmos",
+    "universe", "vacuum", "solar", "telescope", "astronaut", "exoplanet", "mars", "moon", "blackhole",
+})
+
+
+def disambiguate_domain_terms(text: str, declared_domain: str = "") -> dict[str, Any]:
+    """Disambiguate polysemous visual/domain terms like 'quiet space' vs outer space."""
+    low = str(text or "").lower()
+    words = set(re.findall(r"[a-z]+", low))
+    has_cosmic = bool(words & _COSMIC_TERMS)
+    has_non_astro_space = any(p in low for p in _NON_ASTRONOMICAL_SPACE_PHRASES)
+    suppressed: set[str] = set()
+    cleaned = low
+    if has_non_astro_space and not has_cosmic:
+        for p in _NON_ASTRONOMICAL_SPACE_PHRASES:
+            cleaned = cleaned.replace(p, p.replace("space", "room"))
+        suppressed.add("outer_space")
+    inferred = str(declared_domain or "").strip().lower()
+    if (not inferred or inferred == "space") and has_non_astro_space and not has_cosmic:
+        inferred = "psychology"
+    return {
+        "cleaned_text": cleaned,
+        "resolved_domain": inferred or "universal",
+        "suppressed_concepts": sorted(suppressed),
+        "cosmic_context_confirmed": has_cosmic,
+    }
 
 
 def _utc_now() -> str:
@@ -214,13 +249,37 @@ def score_visual_relevance(
             "reason": "Generic placeholder diagram rejected for specific scientific narration; generate bespoke scene.",
         }
 
-    dom_ok = domains_compatible(asset.scientific_domain, spec.scientific_domain)
+    disambig = disambiguate_domain_terms(
+        f"{spec.topic} {spec.narration_segment} {spec.visual_subject}",
+        declared_domain=spec.scientific_domain,
+    )
+    if "outer_space" in disambig["suppressed_concepts"] and asset.scientific_domain.lower() in {"space", "astronomy", "astrophysics", "cosmos"}:
+        return {
+            "asset_id": asset.asset_id,
+            "asset_type": asset.asset_type,
+            "overall_score": 0.08,
+            "domain_compatible": False,
+            "components": {
+                "topic_relevance": 0.05,
+                "narration_relevance": 0.05,
+                "scientific_concept_relevance": 0.05,
+                "scene_continuity": 0.10,
+                "asset_similarity": 0.05,
+                "visual_diversity": 0.20,
+            },
+            "decision": "REJECT_IRRELEVANT",
+            "reason": "Polysemous term ('space') disambiguated as human/quiet room context; outer-space asset rejected.",
+        }
+
+    dom_ok = domains_compatible(asset.scientific_domain, disambig["resolved_domain"] if spec.scientific_domain in ("", "universal") else spec.scientific_domain)
+    if "outer_space" in disambig["suppressed_concepts"] and spec.scientific_domain.lower() == "space":
+        dom_ok = domains_compatible(asset.scientific_domain, disambig["resolved_domain"])
     asset_tokens = _tokenize(" ".join([
         asset.title, asset.description, asset.visual_subject,
         " ".join(asset.semantic_tags), " ".join(asset.related_topics), " ".join(asset.related_claims),
     ]))
-    topic_tokens = _tokenize(spec.topic or spec.visual_subject)
-    narr_tokens = _tokenize(spec.narration_segment)
+    topic_tokens = _tokenize(disambig["cleaned_text"] if spec.topic else spec.visual_subject)
+    narr_tokens = _tokenize(disambig["cleaned_text"])
     concept_tokens = _tokenize(f"{spec.factual_concept} {spec.visual_subject} {spec.visual_action} {spec.expected_visual_message}")
 
     topic_rel = _jaccard_overlap(asset_tokens, topic_tokens)
@@ -368,7 +427,8 @@ class AssetIntelligenceLibrary:
     """Persistent SQLite asset intelligence catalog with policy-enforced semantic retrieval."""
 
     def __init__(self, db_path: Path | str | None = None) -> None:
-        default_db = Path(__file__).resolve().parents[1] / "database" / "terramind.db"
+        env_db = str(os.environ.get("TERRAMIND_ASSET_DB_PATH") or "").strip()
+        default_db = Path(env_db) if env_db else (Path(__file__).resolve().parents[1] / "database" / "terramind.db")
         self.db_path = Path(db_path) if db_path is not None else default_db
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
@@ -603,3 +663,65 @@ def detect_cross_episode_duplicates(
         "irrelevant_cross_episode_reuses": len(irrelevant),
         "findings": findings,
     }
+
+
+def _curated_seed_assets() -> list[AssetRecord]:
+    """28 domain-grounded curated 2D, Low-Poly 3D, Character, and Transition assets."""
+    specs = [
+        # Recurring Character
+        ("char_aria_presenter", ASSET_TYPE_RECURRING_CHARACTER, "Aria TerraMind Presenter", "Consistent TerraMind studio science & story guide.", ["presenter", "guide", "aria"], "universal", "science_guide", "vector_2d_character"),
+        # 8 Genuine Low-Poly 3D Models
+        ("lp3d_earth_globe", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Earth & Current Belt", "3D faceted globe showing ocean gyres & climate heat transfer.", ["ocean", "current", "earth", "climate", "globe", "weather", "3d"], "oceanography", "3d_earth_globe", "lowpoly_3d"),
+        ("lp3d_roman_arch", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Roman Stone Arch", "3D faceted stone voussoir arch & marine harbor pier.", ["roman", "concrete", "arch", "history", "stone", "architecture", "3d"], "roman_engineering", "3d_roman_arch", "lowpoly_3d"),
+        ("lp3d_gear_clockwork", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Clockwork Gear", "3D faceted interlocking cogwheel for watchmaker/mechanical drama.", ["clock", "watchmaker", "gear", "story", "mechanism", "3d"], "story", "3d_clockwork_gear", "lowpoly_3d"),
+        ("lp3d_planet_orbit", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Planet & Orbit Ring", "3D faceted world with inclined orbital ring for space astronomy.", ["planet", "orbit", "solar", "cosmos", "space", "astronomy", "3d"], "space", "3d_planet_orbit", "lowpoly_3d"),
+        ("lp3d_crystal_lattice", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Crystal Lattice", "3D faceted hexagonal lattice for ice hydrogen bonds & minerals.", ["crystal", "ice", "lattice", "hydrogen", "water", "molecule", "3d"], "science", "3d_crystal_lattice", "lowpoly_3d"),
+        ("lp3d_mountain_fault", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Tectonic Fault Block", "3D crustal slab showing slip fault & wave uplift.", ["fault", "seismic", "earthquake", "volcano", "tectonic", "3d"], "geology", "3d_fault_block", "lowpoly_3d"),
+        ("lp3d_lighthouse_lantern", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Coastal Lighthouse", "3D beacon tower & harbor fog lantern for folklore and drama.", ["lighthouse", "lantern", "harbor", "coast", "folklore", "story", "3d"], "story", "3d_lighthouse", "lowpoly_3d"),
+        ("lp3d_brain_prism", ASSET_TYPE_REUSABLE_VISUAL, "Low-Poly 3D Cognitive Brain Prism", "3D cerebral hemisphere prism for psychology & perception topics.", ["brain", "cognition", "perception", "psychology", "neuron", "3d"], "psychology", "3d_brain_prism", "lowpoly_3d"),
+        # 2D Motion Science, History, Space, Psychology, Phenomena, Story & Transitions (19 assets)
+        ("2d_ocean_conveyor", ASSET_TYPE_REUSABLE_VISUAL, "2D Thermohaline Conveyor Diagram", "Warm surface & cold deep current loop infographic.", ["thermohaline", "ocean", "current", "salinity", "heat"], "oceanography", "ocean_circulation_2d", "2d_motion_graphics"),
+        ("2d_hydrogen_lattice", ASSET_TYPE_REUSABLE_VISUAL, "2D Ice Hydrogen Bond Lattice", "Hexagonal cage geometry showing ice lower density than water.", ["ice", "water", "hydrogen", "bond", "density", "float"], "science", "ice_lattice_2d", "2d_motion_graphics"),
+        ("2d_pozzolana_reaction", ASSET_TYPE_REUSABLE_VISUAL, "2D Pozzolana Lime Chemical Diagram", "Volcanic ash reacting with seawater to form crystalline tobermorite.", ["pozzolana", "concrete", "roman", "lime", "seawater", "ash"], "roman_engineering", "pozzolana_2d", "2d_motion_graphics"),
+        ("2d_bridge_truss", ASSET_TYPE_REUSABLE_VISUAL, "2D Tension & Compression Force Vector", "Load distribution vectors across bridge cables and piers.", ["bridge", "force", "tension", "compression", "engineering"], "structural_engineering", "bridge_forces_2d", "2d_motion_graphics"),
+        ("2d_chloroplast_light", ASSET_TYPE_REUSABLE_VISUAL, "2D Leaf Chlorophyll Photon Stage", "Light-harvesting chloroplast electron chain diagram.", ["leaf", "chlorophyll", "photosynthesis", "biology", "sunlight"], "biology", "chloroplast_2d", "2d_motion_graphics"),
+        ("2d_orbital_kepler", ASSET_TYPE_REUSABLE_VISUAL, "2D Keplerian Orbit & Time Curve", "Elliptical orbit sweep with velocity arrows & orbital period bar.", ["orbit", "planet", "gravity", "kepler", "astronomy"], "space", "orbital_ellipse_2d", "2d_motion_graphics"),
+        ("2d_exoplanet_transit", ASSET_TYPE_REUSABLE_VISUAL, "2D Exoplanet Transit Lightcurve", "Star brightness dip plot during planetary transit across stellar disk.", ["exoplanet", "transit", "star", "telescope", "jwst"], "space", "transit_lightcurve_2d", "2d_motion_graphics"),
+        ("2d_neutron_star_field", ASSET_TYPE_REUSABLE_VISUAL, "2D Magnetar Field Lines", "Rotating dipole magnetic field vector diagram.", ["star", "pulsar", "neutron", "magnetic", "space"], "space", "magnetosphere_2d", "2d_motion_graphics"),
+        ("2d_cognitive_attention", ASSET_TYPE_REUSABLE_VISUAL, "2D Cognitive Focus & Quiet Room Stage", "Calm minimalist study space & attention spotlight timeline.", ["attention", "memory", "sleep", "focus", "quiet", "room", "psychology"], "psychology", "cognitive_spotlight_2d", "2d_motion_graphics"),
+        ("2d_cognitive_bias_scale", ASSET_TYPE_REUSABLE_VISUAL, "2D Perception & Decision Contrast Bar", "Animated balance bars comparing intuition vs analytical reflection.", ["bias", "decision", "perception", "psychology", "cognitive"], "psychology", "decision_scale_2d", "2d_motion_graphics"),
+        ("2d_mirage_refraction", ASSET_TYPE_REUSABLE_VISUAL, "2D Atmospheric Refraction Rays", "Thermal density gradient bending light rays over desert surface.", ["mirage", "refraction", "light", "heat", "phenomena"], "geology", "light_refraction_2d", "2d_motion_graphics"),
+        ("2d_aurora_solar_wind", ASSET_TYPE_REUSABLE_VISUAL, "2D Aurora Ionosphere Curtain", "Charged solar particles sliding along Earth's polar magnetic lines.", ["aurora", "ionosphere", "solar", "magnetic", "phenomena"], "geology", "aurora_curtain_2d", "2d_motion_graphics"),
+        ("2d_rogue_wave_interference", ASSET_TYPE_REUSABLE_VISUAL, "2D Wave Superposition Peaks", "Constructive interference combining ocean swells into giant crest.", ["wave", "interference", "ocean", "phenomena", "crest"], "oceanography", "wave_interference_2d", "2d_motion_graphics"),
+        ("2d_parchment_timeline", ASSET_TYPE_REUSABLE_VISUAL, "2D Historical Chronology Scroll", "Measured archival date markers along clean horizontal axis.", ["history", "chronicle", "timeline", "archive", "century"], "history", "historical_timeline_2d", "2d_motion_graphics"),
+        ("2d_harbor_post_office", ASSET_TYPE_REUSABLE_VISUAL, "2D Harbor Post Sorting Silhouettes", "Warm vintage harbor facade, sorted mail rack & brass postmark.", ["watchmaker", "letter", "harbor", "parcel", "drama", "story"], "story", "harbor_drama_2d", "2d_motion_graphics"),
+        ("2d_folklore_lantern_pier", ASSET_TYPE_REUSABLE_VISUAL, "2D Mist Harbor & Lantern Pier", "Layered coastal silhouettes with warm tallow glow & drifting fog.", ["folklore", "lantern", "lamp", "pier", "skiff", "story"], "story", "folklore_pier_2d", "2d_motion_graphics"),
+        ("2d_parable_scale_vessels", ASSET_TYPE_REUSABLE_VISUAL, "2D Parable Twin Vessels & Path", "Balanced clay/brass vessel motifs illustrating moral contrast.", ["parable", "fable", "wisdom", "choice", "story"], "story", "parable_vessels_2d", "2d_motion_graphics"),
+        ("trans_clean_wipe", ASSET_TYPE_TRANSITION, "Clean Editorial Section Wipe", "Smooth horizontal parallax transition band.", ["transition", "wipe", "scene_cut"], "universal", "transition_wipe", "2d_motion_graphics"),
+        ("trans_kinetic_pulse", ASSET_TYPE_TRANSITION, "Kinetic Ring Beat Marker", "Neutral concentric pulse bridging causal shifts.", ["transition", "pulse", "beat"], "universal", "transition_pulse", "2d_motion_graphics"),
+    ]
+    return [
+        AssetRecord(
+            asset_id=aid,
+            asset_type=atype,
+            title=title,
+            description=desc,
+            semantic_tags=tags,
+            scientific_domain=dom,
+            related_topics=tags[:4],
+            related_claims=[desc],
+            visual_subject=subj,
+            visual_style=vstyle,
+            creation_job_id="terramind_phase2_seed",
+            source_episode="TerraMind Curated Phase 2 Library",
+        )
+        for aid, atype, title, desc, tags, dom, subj, vstyle in specs
+    ]
+
+
+def seed_default_asset_catalog(ai_lib: AssetIntelligenceLibrary) -> int:
+    """Populate AssetIntelligenceLibrary with >=25 curated multi-pillar 2D/3D assets idempotently."""
+    records = _curated_seed_assets()
+    for rec in records:
+        ai_lib.register_asset(rec)
+    return len(records)
