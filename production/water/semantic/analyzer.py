@@ -39,10 +39,12 @@ _ENTITY_LEXICON: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("biological_cell", "organism", "primary", ("leaf", "leaves", "chloroplast", "chlorophyll", "photosynthesis", "sunlight", "glucose", "oxygen", "carbon dioxide", "cell", "membrane", "root", "plant", "neuron", "heart", "blood", "dna", "enzyme")),
     ("structural_bridge", "structure", "primary", ("suspension", "cable", "truss", "tension", "compression", "beam", "span", "deck", "pier")),
     ("volcanic_system", "phenomenon", "primary", ("volcano", "magma", "lava", "caldera", "eruption", "ash", "crater", "vent")),
+    ("story_motif", "historical_artifact", "primary", ("watchmaker", "letter", "parcel", "harbor", "clock", "clockmaker", "lantern", "lamp", "fog", "village", "weaver", "pier", "skiff", "doorstep", "workshop", "porch", "memory")),
 )
 
 # Action lexicon: (canonical_action, motion_type, trigger_terms)
 _ACTION_LEXICON: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("story_progression", "progressive_reveal", ("deliver", "open", "arrive", "knock", "wait", "whisper", "reveal", "shine", "glow", "reconcil", "remember", "return", "hear")),
     ("buildings_oscillate_laterally", "lateral_oscillation", ("sway", "swaying", "oscillat", "shake", "shaking", "tremor", "rocking")),
     ("fault_rupture_slip", "sudden_slip", ("rupture", "snap", "slip", "give way", "fracture")),
     ("wave_propagation", "wave_propagation", ("travel", "race", "propagat", "radiat", "pushing and pulling", "shear", "shearing", "compression", "ripple", "rolling")),
@@ -110,6 +112,9 @@ def _match_domain_rules(text: str, topic: str, pillar: str, ent_types: set[str])
 
     if any(k in text for k in ("water cycle", "evaporat", "condens", "watershed", "precipitation", "rainfall", "ocean water")):
         return "science", "hydrology", "ocean_atmosphere_watershed", "physical_mechanism"
+
+    if pillar.lower() == "story" or any(k in text for k in ("watchmaker", "forgotten parcel", "original drama", "folklore", "moral parable", "cultural fable")):
+        return "story", _slugify(topic, 2), "narrative_drama_stage", "story_narrative"
 
     if any(k in text for k in ("rome", "roman", "ancient", "medieval", "empire", "aqueduct", "silk road", "printing press", "gutenberg", "pyramid", "cathedral", "century", "history")) or pillar.lower() == "history":
         return "history", _slugify(topic, 2), "historical_environment", "historical_reconstruction"
@@ -187,6 +192,8 @@ def _derive_specific_concept(domain: str, entities: list[SemanticEntity], action
         return "photosynthesis_light_energy_conversion"
     if domain == "history":
         return f"historical_{_slugify(clause, 3)}"
+    if domain == "story":
+        return f"story_{_slugify(clause, 3)}"
 
     # Generic domain-independent synthesis from primary entity + action or clause
     if entities and actions:
@@ -409,6 +416,8 @@ def analyze_narration_segment(
         conf = min(0.96, 0.72 + 0.05 * min(5, lex_hits))
     elif lex_hits >= 1:
         conf = 0.58 + 0.06 * min(3, lex_hits)
+    elif domain == "story" and len(text.split()) >= 4:
+        conf = 0.64
     elif len(text.split()) >= 4:
         conf = 0.42
     else:

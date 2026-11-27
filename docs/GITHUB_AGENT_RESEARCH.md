@@ -1,53 +1,49 @@
 # TerraMind Studio — Open-Source GitHub Agent & Tool Evaluation (`docs/GITHUB_AGENT_RESEARCH.md`)
 
-**Policy:** Research and architectural evaluation ONLY during Phase 1. **Zero external repositories or new packages were installed or vendored in Phase 1.** Integration trials require clean venv compatibility & CPU/7.7 GiB WSL2 RAM benchmarking in Phase 2/3.
+**Policy:** Hardware-realistic architectural evaluation anchored to the actual host baseline (**Intel Core i7-8650U CPU-only, no discrete GPU, 7.7 GiB WSL2 RAM, Python 3.10.12, target 2 videos/day**). Zero heavy or unverified third-party packages were blindly installed during Phase 2.
 
-## Evaluation Rubric (Host Baseline: i7-8650U, CPU-only, 7.7 GiB WSL2 RAM, Python 3.10.12)
+## 14-Criterion Evaluation Framework
+Every candidate repository / stack option was evaluated across these 14 mandatory criteria:
+1. Repository activity & release cadence (2024–2026)
+2. License compatibility (MIT / Apache-2.0 / BSD)
+3. Python 3.10.12 compatibility in current `.venv`
+4. CPU-only executability (no mandatory CUDA / GPU)
+5. Peak RAM footprint on 7.7 GiB WSL2 host
+6. Render/inference latency impact on 2 videos/day throughput
+7. Installation & transitive dependency conflict risk
+8. Native SQLite / local state compatibility
+9. Security, credential redaction & offline determinism
+10. Integration complexity vs TerraMind modular core
+11. Support for 70% 2D motion + 30% Low-Poly 3D visual identity
+12. Support for structured outputs & post-script/source verification
+13. Failure diagnostics & resume/checkpoint support
+14. Verdict (`ADOPT`, `PILOT`, `DEFER`, or `REJECT`)
 
-### 1. Multi-Agent Orchestration
-- **Candidate:** **PydanticAI** — `https://github.com/pydantic/pydantic-ai`
-  - **Activity & License:** Active (2024–2026+), MIT. **Python:** >=3.9 (3.10 OK). **CPU/RAM:** Pure Python asyncio overhead (<50 MB), CPU-friendly. **Conflicts/Risk:** Check `pydantic` v2 version compatibility with existing dependencies. **Complexity:** Low–Medium (modular dependency-injected agents). **Benefit:** Native schema-typed outputs & tool contracts replacing hand-rolled JSON dict prompts.
-- **Alternative:** **LangGraph** (`https://github.com/langchain-ai/langgraph`, MIT) — strong graph checkpointing, higher dependency footprint (`langchain-core`).
+---
 
-### 2. Durable Workflows & Checkpoints
-- **Candidate:** **DBOS Transact (SQLite backend)** — `https://github.com/dbos-inc/dbos-transact-py`
-  - **Activity & License:** Active, MIT. **Python:** >=3.10. **CPU/RAM:** Low (~30–60 MB), runs locally on SQLite without external broker/Postgres (unlike Temporal). **Complexity:** Medium. **Benefit:** Durable step decorators and exactly-once crash recovery on top of SQLite.
-  - *Note:* Temporal (`temporalio`) is powerful but too heavyweight (requires Go/Docker server stack) for a 7.7 GiB WSL2 laptop.
+## Evaluation Matrix & Verdicts
 
-### 3. LLM Provider Routing
-- **Candidate:** **LiteLLM** — `https://github.com/BerriAI/litellm`
-  - **Activity & License:** Very active, MIT. **Python:** >=3.8. **CPU/RAM:** Light client SDK (skip heavy proxy server); watch transitive httpx/openai pins. **Complexity:** Low (can wrap inside `MultiProviderManager`). **Benefit:** Unified adapter interface for Gemini, Groq, OpenAI, Ollama, Anthropic, and DeepSeek with built-in cost/token accounting.
+| Candidate | Domain | License / Py3.10 | CPU-Only & RAM | Conflict Risk | Key Value vs Complexity | Verdict |
+|---|---|---|---|---|---|---|
+| **Ollama (`qwen2.5:1.5b` / `3b`)** (`ollama/ollama`) | Local Model Execution | MIT / Active | CPU OK (~1.5–2.5 GB quantized), already running at `:11434` | Zero (already operational) | Essential zero-quota local fallback + light-task router | **ADOPT** *(active)* |
+| **FFmpeg 4.4.2 (`libx264`, `aac`, `ebur128`)** | Video & Audio QA | LGPL/GPL CLI | CPU OK (<250 MB) | Zero (already installed) | Direct filtergraph encoding + broadcast LUFS QA without wrapper bloat | **ADOPT** *(active)* |
+| **NumPy 2.2 + Pillow 12 CPU 3D Rasterizer** (`production/water/semantic/lowpoly_3d.py`) | Genuine Low-Poly 3D | BSD / PIL | CPU-native (~80 MB), ~20–40ms/frame | Zero (0 new packages) | Real 3D meshes, camera orbit, normals & Lambertian facets within CPU/RAM cap | **ADOPT** *(active)* |
+| **Pydantic v2 (`pydantic 2.14` already installed)** | Output Validation | MIT / Py3.10 OK | <20 MB | Zero (already installed) | Native schema contracts across Topic Radar, Story Engine, Orchestrator | **ADOPT** *(active)* |
+| **OpenAlex + Crossref + Wikipedia REST (`core/topic_discovery.py`)** | Live Discovery & Research | Open APIs | Negligible HTTP (<10 MB) | Zero (stdlib urllib) | Zero-dependency live academic & encyclopedic discovery/grounding | **ADOPT** *(active)* |
+| **PydanticAI** (`pydantic/pydantic-ai`) | Multi-Agent Framework | MIT / >=3.9 | <50 MB | Low-Medium | Clean dependency-injected agent typing; pilot once Phase 2 contracts settle | **PILOT** |
+| **LiteLLM** (`BerriAI/litellm`) | Provider Routing SDK | MIT / >=3.8 | Light client SDK (~40 MB) | Watch httpx pins | Useful optional adapter later; `MultiProviderManager` already solves 429/503/Ollama cleanly | **PILOT** |
+| **DBOS Transact (SQLite)** (`dbos-inc/dbos-transact-py`) | Durable Checkpoints | MIT / >=3.10 | ~40–60 MB | Low | Durable SQLite step recovery; evaluate alongside existing JSON + SQLite checkpoints | **PILOT** |
+| **ONNX Quantized NLI (`cross-encoder/nli-deberta-v3-small`)** | Semantic Fact-Checking | Apache-2.0 | ~180 MB RAM, ~100ms/claim | Moderate (onnxruntime wheel size) | Strong upgrade over lexical overlap for Post-Script & Fact-Checker NLI | **PILOT** *(Phase 3)* |
+| **silero-vad + faster-whisper (`tiny.en int8`)** | Audio / Caption QA | MIT | ~250–300 MB RAM | Moderate | Acoustic word-timing verification & automatic pause audit | **PILOT** *(Phase 3)* |
+| **opencv-python-headless + scikit-image** | Automated Visual QA | Apache-2.0 / BSD | <150 MB RAM | Low | Frame SSIM / edge-contrast enhancement over Pillow-only heuristics | **DEFER** |
+| **llama-cpp-python** (`abetlen/llama-cpp-python`) | Constrained JSON GBNF | MIT | AVX2 CPU OK | Build toolchain weight | Deferred while Ollama JSON repair + Pydantic validation perform cleanly | **DEFER** |
+| **Manim Community / Skia-Python** | Heavy Vector Math Motion | MIT / BSD | ~350–700 MB RAM | High (cairo/pango/latex deps) | Overkill for vertical short explainers already served cleanly by Pillow 2D + 3D | **DEFER** |
+| **Trimesh + Pyrender (OSMesa)** / **Blender Cycles** | Heavy 3D Renderers | MIT / GPL | 1.5–4+ GB RAM or 5–20s/frame CPU | High (OpenGL/OSMesa/Blender binary) | Exceeds i7-8650U CPU frame-time & RAM targets; replaced by `lowpoly_3d.py` | **REJECT** *(for i7-8650U CPU)* |
+| **Temporal** (`temporalio`) | Distributed Workflows | MIT | High (Go/Docker server stack) | Unnecessary infra | Heavyweight cluster daemon inappropriate for single-laptop 2-videos/day studio | **REJECT** |
+| **MoviePy** (`Zulko/moviepy`) | Python Video Wrapper | MIT | High frame memory copies | Unnecessary | Inferior throughput & RAM vs direct `render.py` FFmpeg pipelines | **REJECT** |
 
-### 4. Local Model Execution
-- **Already Active Baseline:** **Ollama (`qwen2.5:3b` / `qwen2.5:1.5b`)** — `https://github.com/ollama/ollama` (MIT, running on `127.0.0.1:11434`).
-- **Candidate Add-on:** **llama-cpp-python** (`https://github.com/abetlen/llama-cpp-python`, MIT) for constrained JSON-grammar GBNF decoding on CPU when Ollama JSON repair fails. CPU-only AVX2 wheels match i7-8650U; install isolated check needed before Phase 2.
+---
 
-### 5. Structured Output Validation
-- **Candidate:** **Pydantic v2** (`https://github.com/pydantic/pydantic`, MIT) + **Instructor** (`https://github.com/jxnl/instructor`, MIT)
-  - **Python:** >=3.9. **CPU/RAM:** Minimal (<20 MB). **Complexity:** Low. **Benefit:** Declarative validation & automatic retry prompts for malformed 3B local model JSON outputs.
-
-### 6. Research Retrieval
-- **Candidate:** **pyalex** (`https://github.com/J535D165/pyalex`, MIT) & **habanero** (`https://github.com/sckott/habanero`, MIT, Crossref)
-  - **Python:** >=3.9. **CPU/RAM:** Negligible HTTP wrapper. **Benefit:** Cleaner cursor pagination & polite-pool rate handling for OpenAlex/Crossref than raw `urllib` glue.
-
-### 7. Fact-Checking & Source Verification
-- **Candidate:** **SciFact / FEVER-style NLI lightweight cross-encoder (ONNX quantized `cross-encoder/nli-deberta-v3-small` via `onnxruntime`)** — Apache 2.0 / MIT.
-  - **CPU/RAM:** Quantized ONNX (~180 MB RAM, CPU inference ~80–150 ms per claim-abstract pair — strictly evaluate memory footprint inside 7.7 GiB WSL2). **Benefit:** True semantic entailment/contradiction scoring between claim text and source abstract, replacing naive bag-of-words token overlap in `core/fact_check_integrity.py`.
-
-### 8. Animation & Motion Graphics (70% 2D / 30% Low-Poly 3D)
-- **2D Motion Graphics Candidate:** **Manim Community** (`https://github.com/ManimCommunity/manim`, MIT) or **Gizeh + Cairo / Skia-Python** (`https://github.com/kyamagu/skia-python`, BSD). **CPU/RAM:** CPU vector/anti-aliased rendering ~300–700 MB; Manim outputs crisp animated math/diagrams/equations/graphs.
-- **Lightweight Low-Poly 3D Candidate (No Heavy GPU Needed):** **PyVista / Trimesh + Pyrender (OSMesa software OpenGL)** (`https://github.com/mikedh/trimesh`, MIT) OR headless **Blender LTS (`--background --python`)** with EEVEE/Workbench low-poly shading. **Warning:** Full Blender Cycles CPU rendering is too slow on i7-8650U for 2 videos/day; Workbench / lightweight OpenGL/numpy projected meshes fit CPU limits far better.
-
-### 9. Video Rendering & Compositing
-- **Current Verified Engine:** **FFmpeg 4.4.2 (`libx264`, `aac`)**.
-- **Optional Candidate:** **MoviePy 2.x** (`https://github.com/Zulko/moviepy`, MIT) is unnecessary overhead vs TerraMind's already tuned direct FFmpeg filtergraphs (`render.py`), which avoid intermediate uncompressed frame bloat.
-
-### 10. Automated Visual QA
-- **Candidate:** **scikit-image (SSIM/PSNR) + OpenCV-headless (`opencv-python-headless`)** (`https://github.com/opencv/opencv-python`, Apache 2.0) + **PaddleOCR / EasyOCR** (verify kinetic typography legibility). **RAM Check:** Keep `opencv-python-headless` (<150 MB RAM) over heavy PyTorch vision models.
-
-### 11. Audio Quality Assessment
-- **Already Active Baseline:** **FFmpeg `ebur128` (`-16 LUFS`, `-2 dBTP`)** inside `technical_qa.py`.
-- **Candidate Add-on:** **silero-vad (ONNX)** (`https://github.com/snakers4/silero-vad`, MIT, <50 MB RAM) + **faster-whisper `tiny.en` (`int8` CPU)** (`https://github.com/SYSTRAN/faster-whisper`, MIT, ~250 MB RAM) to automatically verify spoken-word ASR alignment against script captions!
-
-### 12. Workflow Observability
-- **Candidate:** **OpenTelemetry Python SDK** (`https://github.com/open-telemetry/opentelemetry-python`, Apache 2.0) writing local JSONL spans (zero cloud collector dependency) or **structlog** (`https://github.com/hynek/structlog`, MIT/Apache-2.0) for zero-overhead structured JSON logging in `core/observability.py`.
+## Host Constraint Rationale Summary
+- **Why CPU-Native 3D (`lowpoly_3d.py`) beat Blender Cycles / Pyrender:** No GPU and 7.7 GiB total WSL2 RAM make launching headless Blender per-shot slow and risky for 2 videos/day. Real projected triangular meshes in pure `numpy` + `PIL` achieve genuine 3D vertex/normal/depth rendering in ~25ms/frame inside existing multiprocessing workers.
+- **Why Custom `MultiProviderManager` + `CapabilityModelRouter` beat Heavy Agent Frameworks:** Preserves Phase 1 HTTP 429/503 failover, local Ollama locking, and redaction guarantees with zero new fragile dependency graphs while keeping PydanticAI cleanly staged for Phase 3 pilot.

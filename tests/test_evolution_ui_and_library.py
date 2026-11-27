@@ -107,7 +107,7 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
         self.assertFalse(d["auto_publish_allowed"])
         self.assertEqual(d["counts"]["total_episodes"], 1)
         self.assertEqual(d["counts"]["unique_100pct_episodes"], 1)
-        self.assertEqual(d["radar"]["total_active"], 25)
+        self.assertEqual(d["radar"]["total_active"], 30)
 
         lib = self.client.get("/api/library/episodes?q=volcano&pillar=science&production_status=VERIFIED")
         self.assertEqual(lib.status_code, 200)
@@ -127,7 +127,7 @@ class TestEvolutionAPIAndLibrary(unittest.TestCase):
         r1 = self.client.get("/api/radar/suggestions")
         self.assertEqual(r1.status_code, 200)
         d1 = r1.get_json()
-        self.assertEqual(d1["total"], 25)
+        self.assertEqual(d1["total"], 30)
         self.assertEqual(d1["trend_signal_status"], "UNAVAILABLE")
         self.assertFalse(d1["auto_publish_allowed"])
 

@@ -94,6 +94,12 @@ def _ensure_usable_evidence(payload):
     gate blocked it — twice. If no claim can be stated responsibly, we
     refuse to generate instead of inventing an answer.
     """
+    story_bp = payload.get("story_blueprint")
+    if isinstance(story_bp, dict) and not story_bp.get("requires_historical_citations", True):
+        # Creative/traditional Story Engine modes rely on StoryArchitect beats and
+        # Story QA epistemic classification instead of scholarly empirical citations.
+        return
+
     research = payload.get("research")
 
     # Legacy callers may omit research entirely; keep that behavior.
@@ -518,6 +524,18 @@ If payload contains validation_feedback, resolve every finding using previous_ou
 
         request_payload = self._compact_payload(payload)
         system_prompt = self.system_prompt
+        story_bp = payload.get("story_blueprint")
+        if isinstance(story_bp, dict) and not story_bp.get("requires_historical_citations", True):
+            system_prompt += (
+                "\n\nSTORY ENGINE MODE: Follow the 6 narrative beats in `story_blueprint` "
+                f"({story_bp.get('story_subtype', 'original_drama')}). "
+                f"Disclosure rule: {story_bp.get('disclosure', 'Frame honestly as story/fiction.')} "
+                "CRITICAL OPENING HOOK: The VERY FIRST sentence of narration MUST open as an intriguing question ending with '?' "
+                "(e.g., 'What happens when a sealed parcel waits in silence for forty years?'). "
+                "Do not claim fictional or folklore events are verified scientific documentary proof. "
+                "Write a vivid, spoken-ready 185-215 word narration in JSON with keys: "
+                "title, central_question, target_audience, narrative_angle, hook, narration, closing_line."
+            )
 
         validation_feedback = payload.get("validation_feedback")
         if validation_feedback:

@@ -1838,6 +1838,9 @@ def _build_library_rows() -> list[dict]:
             cqa = _read_json(folder / "creative_qa.json") or {}
             vua = _read_json(folder / "visual_uniqueness_audit.json") or (cqa.get("visual_uniqueness_audit") or {})
             csb = _read_json(folder / "cinematic_storyboard.json") or {}
+            vmr = _read_json(folder / "visual_mode_ratio_report.json") or {}
+            sqa = _read_json(folder / "story_qa.json") or {}
+            pfc = _read_json(folder / "04b_post_script_fact_check.json") or {}
             pubs = pub_by_job.get(jid) or {}
             pub_statuses = {p: info["status"] for p, info in pubs.items()}
             published_platforms = [p for p, s in pub_statuses.items() if s == "PUBLISHED"]
@@ -1869,6 +1872,9 @@ def _build_library_rows() -> list[dict]:
                     if isinstance(vua, dict) else None
                 ),
                 "uniqueness_audit_status": vua.get("audit_status") if isinstance(vua, dict) else None,
+                "visual_mode_ratio": vmr if vmr else None,
+                "story_qa_status": sqa.get("status") if sqa else None,
+                "post_script_fact_check_status": pfc.get("status") if pfc else None,
                 "publication_status": overall_pub_status,
                 "platform_statuses": pub_statuses,
                 "published_platforms": published_platforms,

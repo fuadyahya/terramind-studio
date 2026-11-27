@@ -298,26 +298,38 @@ LOWPOLY_3D_MODELS: dict[str, dict[str, Any]] = {
 }
 
 
-def select_lowpoly_model(domain: str = "science", concept: str = "", narration: str = "") -> str:
-    """Deterministically choose the best semantic 3D mesh for a scene concept & pillar."""
-    blob = f"{domain} {concept} {narration}".lower()
-    if any(k in blob for k in ("roman", "concrete", "arch", "aqueduct", "colosseum", "architecture", "history", "brick", "harbor", "wall")):
-        return "lowpoly_roman_arch"
-    if any(k in blob for k in ("clock", "watchmaker", "gear", "cog", "escapement", "letter", "mechanism", "engine")):
-        return "lowpoly_gear_clockwork"
-    if any(k in blob for k in ("lighthouse", "beacon", "lamp", "lantern", "fog", "folklore", "coast", "skiff", "story")):
-        return "lowpoly_lighthouse_lantern"
-    if any(k in blob for k in ("planet", "orbit", "solar", "galaxy", "comet", "moon", "cosmic", "telescope", "space")):
-        return "lowpoly_planet_orbit"
-    if any(k in blob for k in ("crystal", "ice", "lattice", "molecule", "hydrogen", "chemical", "pozzolan", "mineral")):
-        return "lowpoly_crystal_lattice"
-    if any(k in blob for k in ("fault", "seismic", "earthquake", "tectonic", "volcano", "mountain", "crust", "ridge")):
-        return "lowpoly_mountain_fault"
-    if any(k in blob for k in ("brain", "neuron", "cognitive", "psychology", "bias", "perception", "memory")):
-        return "lowpoly_brain_prism"
-    if any(k in blob for k in ("ocean", "current", "climate", "earth", "globe", "weather", "coriolis", "thermohaline")):
-        return "lowpoly_earth_globe"
+def select_lowpoly_model(domain: str = "science", concept: str = "", narration: str = "", topic: str = "") -> str:
+    """Deterministically choose the best semantic 3D mesh for a scene concept & episode topic."""
     dom = str(domain or "science").lower()
+    primary_blob = f"{dom} {topic} {concept}".lower()
+    full_blob = f"{primary_blob} {narration}".lower()
+
+    def _pick(blob: str) -> str | None:
+        if any(k in blob for k in ("ocean", "current", "climate", "weather", "coriolis", "thermohaline")):
+            return "lowpoly_earth_globe"
+        if any(k in blob for k in ("watchmaker", "clockmaker", "clock", "gear", "cog", "escapement")):
+            return "lowpoly_gear_clockwork"
+        if any(k in blob for k in ("lighthouse", "beacon", "lantern", "fog", "folklore", "skiff")):
+            return "lowpoly_lighthouse_lantern"
+        if any(k in blob for k in ("roman", "concrete", "arch", "aqueduct", "colosseum", "pozzolan", "pompeii")):
+            return "lowpoly_roman_arch"
+        if any(k in blob for k in ("planet", "orbit", "solar", "galaxy", "comet", "exoplanet", "telescope")):
+            return "lowpoly_planet_orbit"
+        if any(k in blob for k in ("crystal", "ice", "lattice", "molecule", "hydrogen", "mineral")):
+            return "lowpoly_crystal_lattice"
+        if any(k in blob for k in ("fault", "seismic", "earthquake", "tectonic", "volcano", "crust")):
+            return "lowpoly_mountain_fault"
+        if any(k in blob for k in ("brain", "neuron", "cognitive", "psychology", "bias", "perception", "memory")):
+            return "lowpoly_brain_prism"
+        if "history" in blob or "architecture" in blob:
+            return "lowpoly_roman_arch"
+        if "story" in blob or "letter" in blob or "harbor" in blob:
+            return "lowpoly_gear_clockwork"
+        return None
+
+    chosen = _pick(primary_blob) or _pick(full_blob)
+    if chosen:
+        return chosen
     defaults = {
         "history": "lowpoly_roman_arch",
         "space": "lowpoly_planet_orbit",

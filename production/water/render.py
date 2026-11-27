@@ -116,7 +116,11 @@ MOTIF_KEYWORDS = (
                'maya','inca','mesopotamia','babylon','coloniz','conquest',
                'siege','battle','monarchy','kingdom',
                'road','roads','aqueduct','masonry','paving','legion','arch',
-               'concrete','bridge','highway','caravan')),
+               'concrete','bridge','highway','caravan',
+               'letter','parcel','envelope','postage','post office','harbor',
+               'coastal','village','neighbor','neighbour','rivalry','forgiveness',
+               'reconcil','doorstep','porch','lantern','folklore','parable',
+               'fable','drama','story','watchmaker','clockmaker','pier')),
     ('air',   ('wind','air','atmosphere','breath','sound','storm','weather',
                'oxygen','pressure','breeze','hurricane','tornado','climate',
                'cloud formation','jet stream','monsoon',
@@ -160,7 +164,8 @@ MOTIF_KEYWORDS = (
                  'quantum computing','solar panel','turbine',
                  'microchip','microchips','transistor','transistors',
                  'silicon','binary','voltage','capacitor','flash memory',
-                 'logic gate','anode','cathode','lithium','electrode')),
+                 'logic gate','anode','cathode','lithium','electrode',
+                 'clockwork','clock','escapement','pendulum','cogwheel')),
 )
 
 # Motion per motif family. Every family except the 'abstract' fallback maps to

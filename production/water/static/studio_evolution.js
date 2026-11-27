@@ -589,7 +589,7 @@
         <input type="text" id="tm-lib-q" placeholder="Search topic, job ID, pillar…" value="${esc(state.libQuery)}" style="min-width:260px">
         <select id="tm-lib-pillar">
           <option value="all">All Categories</option>
-          ${['science', 'history', 'technology', 'psychology', 'phenomena'].map((p) => `<option value="${p}" ${state.libPillar === p ? 'selected' : ''}>${p}</option>`).join('')}
+          ${['science', 'history', 'space', 'psychology', 'phenomena', 'story'].map((p) => `<option value="${p}" ${state.libPillar === p ? 'selected' : ''}>${p}</option>`).join('')}
         </select>
         <select id="tm-lib-prod">
           <option value="ALL">All Production Statuses</option>
@@ -614,6 +614,9 @@
                 <td>
                   ${badge(`Tech: ${ep.technical_qa}`, ep.technical_qa === 'PASSED' ? 'ok' : 'warn')}
                   ${badge(`Creative: ${ep.creative_qa_status || ep.creative_qa}`, (ep.creative_qa_status || ep.creative_qa) === 'PASSED' ? 'ok' : 'warn')}
+                  ${ep.post_script_fact_check_status ? badge(`Script FC: ${ep.post_script_fact_check_status}`, ep.post_script_fact_check_status === 'PASS' ? 'ok' : 'warn') : ''}
+                  ${ep.story_qa_status ? badge(`Story QA: ${ep.story_qa_status}`, ep.story_qa_status === 'PASS' ? 'ok' : 'warn') : ''}
+                  ${ep.visual_mode_ratio && ep.visual_mode_ratio.ratio_2d != null ? `<div class="detail" style="margin-top:4px">Mix: <strong>${Math.round(ep.visual_mode_ratio.ratio_2d * 100)}% 2D / ${Math.round((ep.visual_mode_ratio.ratio_3d || 0) * 100)}% 3D</strong></div>` : ''}
                   ${ep.within_episode_composition_uniqueness != null ? `<div class="detail" style="margin-top:4px">Uniqueness: <strong>${Math.round(ep.within_episode_composition_uniqueness * 100)}%</strong> (repeats: ${esc(ep.scene_repetition_count)})</div>` : ''}
                 </td>
                 <td>${badge(ep.approval_status || 'PENDING', ep.publication_approved ? 'ok' : 'warn')}</td>
@@ -1143,9 +1146,10 @@
           <select id="tm-dq-pillar">
             <option value="science">Science</option>
             <option value="history">History</option>
-            <option value="technology">Technology</option>
+            <option value="space">Space</option>
             <option value="psychology">Psychology</option>
             <option value="phenomena">Phenomena</option>
+            <option value="story">Story</option>
           </select>
           <input type="text" id="tm-dq-approver" placeholder="Approver name (required)">
         </div>

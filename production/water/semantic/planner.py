@@ -50,12 +50,12 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
         cam_move = "zoom_in"
-    elif domain == "history" or "historical_road" in ent_types:
+    elif domain in ("history", "story") or "historical_road" in ent_types or "story_motif" in ent_types:
         objs.append(
             SceneObject(
                 id="historical_structure",
                 primitive="artifact",
-                object_type="historical_road",
+                object_type="historical_artifact" if domain == "story" else "historical_road",
                 role="primary",
                 layer=1,
                 position=(0.5, 0.50),
@@ -188,6 +188,34 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.75), accent=True))
         cam_move = "pan_right"
+    elif "water_body" in ent_types or "sensor_detection" in actions or domain in ("oceanography", "hydrology", "climate"):
+        objs.append(
+            SceneObject(
+                id="ocean_current_waves",
+                primitive="waves",
+                object_type="water_body",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                motion_class="moving",
+                animation=AnimationSpec(type="wave_propagation", amplitude=1.05, frequency=1.0),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="thermal_salinity_particles",
+                primitive="particles",
+                object_type="physical_object",
+                role="secondary",
+                layer=2,
+                position=(0.5, 0.50),
+                motion_class="moving",
+                relationships=[ObjectRelationship(type="causing_movement_in", target="ocean_current_waves", strength=0.6)],
+                animation=AnimationSpec(type="particle_motion", amplitude=0.85, frequency=1.05),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.75), accent=True))
+        cam_move = "tracking"
     else:
         # Neutral explanatory concept diagram
         objs.append(
@@ -344,8 +372,9 @@ def plan_segment_scene(
     # Step 2: Compose directly from validated declarative primitives (generalizes to unseen topics!)
     objs, labels, cam_move = _compose_declarative_objects(concept)
     is_neutral = all(o.primitive == "neutral_nodes" for o in objs)
-    if matches:
-        template_id = matches[0].asset.asset_id
+    action_ok_matches = [m for m in matches if _spec_action_ok(m)]
+    if action_ok_matches:
+        template_id = action_ok_matches[0].asset.asset_id
     elif is_neutral:
         template_id = "univ_neutral_diagram"
     elif concept.hierarchy.domain == "engineering":
@@ -354,6 +383,8 @@ def plan_segment_scene(
         template_id = "univ_biological_process"
     elif concept.hierarchy.domain == "history":
         template_id = "univ_historical_reconstruction"
+    elif concept.hierarchy.domain == "story":
+        template_id = "univ_story_illustration"
     else:
         template_id = "univ_mechanism_cutaway"
 
@@ -680,7 +711,7 @@ def plan_episode_scene_graphs(
         scene_graphs.append(sg)
         if seg.selected_assets:
             prev_asset = seg.selected_assets[0]
-    assign_visual_modes_70_30(scene_graphs, default_domain=plan.inferred_domain)
+    assign_visual_modes_70_30(scene_graphs, default_domain=plan.inferred_domain, episode_topic=topic_str)
     plan.human_review_required = any(s.human_review_required for s in plan.segments) or plan.overall_confidence < 0.60
     episode["asset_intelligence_report"] = episode_ai_records
     episode["visual_mode_ratio_report"] = measure_visual_mode_ratio(scene_graphs)
@@ -692,6 +723,7 @@ def assign_visual_modes_70_30(
     *,
     default_domain: str = "science",
     target_3d_ratio: float = 0.30,
+    episode_topic: str = "",
 ) -> dict[str, Any]:
     """Assign 70% 2D (`65–75%`) and 30% Low-Poly 3D (`25–35%`) duration mix across shots."""
     from production.water.semantic.lowpoly_3d import select_lowpoly_model
@@ -781,7 +813,7 @@ def assign_visual_modes_70_30(
         sg = scene_graphs[idx]
         sg.visual_mode = "lowpoly_3d"
         dom = getattr(sg.environment, "domain", default_domain) or default_domain
-        sg.lowpoly_model = select_lowpoly_model(dom, sg.concept, sg.narration)
+        sg.lowpoly_model = select_lowpoly_model(dom, sg.concept, sg.narration, topic=episode_topic)
 
     return measure_visual_mode_ratio(scene_graphs)
 

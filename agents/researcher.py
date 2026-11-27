@@ -281,7 +281,7 @@ Return JSON only:
     # ranked secondary so hydrology/arid-literature terms do not hijack optics.
     BROAD_SETTING_TRIGGERS = frozenset({
         "water", "desert", "sky", "rain", "ocean", "river", "mountain",
-        "forest", "wind", "storm", "sun", "salt", "bird",
+        "forest", "wind", "storm", "sun", "salt", "bird", "roman",
     })
 
     # ------------------------------------------------------------------
@@ -552,6 +552,18 @@ Return JSON only:
         "roman": (
             "roman empire", "republic", "legion", "latin", "aqueduct",
             "senate", "pax romana", "byzantine",
+        ),
+        "concrete": (
+            "pozzolana", "volcanic ash", "hydraulic concrete", "tobermorite",
+            "lime mortar", "calcium silicate hydrate", "opus caementicium", "durability",
+        ),
+        "mortar": (
+            "pozzolana", "volcanic ash", "lime", "tobermorite",
+            "hydraulic binder", "durability", "aggregate",
+        ),
+        "pozzolana": (
+            "volcanic ash", "tobermorite", "hydraulic concrete", "lime",
+            "roman concrete", "seawater", "durability",
         ),
         "dynasty": (
             "imperial", "succession", "court", "emperor", "lineage",
@@ -2296,6 +2308,32 @@ Return JSON only:
 
         if not isinstance(result, dict):
             result = {}
+        if not result.get("key_claims") and isinstance(result.get("claims"), list):
+            result["key_claims"] = list(result["claims"])
+        if not result.get("key_claims"):
+            # Deterministic abstract-sentence extraction when a small fallback LLM
+            # (e.g. Ollama 3B after cloud 429) omits key_claims despite retrieved abstracts.
+            extracted: list[dict[str, Any]] = []
+            for src in candidate_sources:
+                abs_text = str(src.get("abstract") or "").strip()
+                if len(abs_text) < 40:
+                    continue
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abs_text) if len(s.strip()) >= 35]
+                for sent in sents[:2]:
+                    extracted.append({
+                        "claim": sent[:260],
+                        "claim_type": "DIRECT_EVIDENCE",
+                        "source_id": src.get("source_id") or "",
+                        "source_name": src.get("title") or src.get("journal") or "Scholarly Source",
+                        "source_url": src.get("url") or "",
+                        "confidence": "medium",
+                    })
+                    if len(extracted) >= 5:
+                        break
+                if len(extracted) >= 5:
+                    break
+            if extracted:
+                result["key_claims"] = extracted
 
         if query:
             result["research_question"] = query
@@ -2776,6 +2814,32 @@ Return JSON only:
         result = super().execute(generation_payload)
         if not isinstance(result, dict):
             result = {}
+        if not result.get("key_claims") and isinstance(result.get("claims"), list):
+            result["key_claims"] = list(result["claims"])
+        if not result.get("key_claims"):
+            # Deterministic abstract-sentence extraction when a small fallback LLM
+            # (e.g. Ollama 3B after cloud 429) omits key_claims despite retrieved abstracts.
+            extracted: list[dict[str, Any]] = []
+            for src in recovered_sources:
+                abs_text = str(src.get("abstract") or "").strip()
+                if len(abs_text) < 40:
+                    continue
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", abs_text) if len(s.strip()) >= 35]
+                for sent in sents[:2]:
+                    extracted.append({
+                        "claim": sent[:260],
+                        "claim_type": "DIRECT_EVIDENCE",
+                        "source_id": src.get("source_id") or "",
+                        "source_name": src.get("title") or src.get("journal") or "Scholarly Source",
+                        "source_url": src.get("url") or "",
+                        "confidence": "medium",
+                    })
+                    if len(extracted) >= 5:
+                        break
+                if len(extracted) >= 5:
+                    break
+            if extracted:
+                result["key_claims"] = extracted
 
         result["research_question"] = query
         result["dropped_candidates"] = dropped_candidates
