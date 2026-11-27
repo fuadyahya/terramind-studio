@@ -265,10 +265,19 @@ def get_agent_contract(agent_name: str) -> AgentContract | None:
     return CANONICAL_AGENT_CONTRACTS.get(key) if key else None
 
 
+_EXPECTED_LIST_FIELDS: frozenset[str] = frozenset({
+    "scenes", "beats", "scholarly_sources", "key_claims",
+    "claim_assessments", "story_claims", "shots",
+})
+
+
 def validate_agent_output(agent_name: str, output: Any) -> tuple[bool, str]:
     """Validate structured agent output against its contract before propagating downstream."""
     if not isinstance(output, dict) or not output:
         return False, f"Agent '{agent_name}' returned non-dict or empty payload."
+    for key in _EXPECTED_LIST_FIELDS:
+        if key in output and output[key] is not None and not isinstance(output[key], list):
+            return False, f"Agent '{agent_name}' output field '{key}' must be a list, got {type(output[key]).__name__}."
     contract = get_agent_contract(agent_name)
     if contract is None:
         return True, "PASSED"

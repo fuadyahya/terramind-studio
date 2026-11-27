@@ -1620,6 +1620,39 @@ class HybridLLMClient(BaseLLMClient):
             target_primary_model = model or resolved_primary_model
 
             primary_error: LLMError | None = None
+            failover_active = (
+                bool(getattr(self, "multi_provider_failover", False))
+                or os.environ.get("LLM_FAILOVER_ENABLED", "").strip().lower() in ("true", "1")
+            )
+
+            if failover_active:
+                from core.provider_manager import get_provider_manager
+                mgr = get_provider_manager()
+                p_stats = mgr.stats.get(primary_label)
+                p_breaker = mgr.breakers.get(primary_label)
+                in_cooldown = bool(p_stats and p_stats.is_in_quota_cooldown(mgr._clock()))
+                breaker_open = bool(p_breaker and p_breaker.state == "OPEN")
+                if in_cooldown or breaker_open:
+                    reason = "daily_quota_exhausted cooldown" if in_cooldown else "circuit breaker OPEN"
+                    mp_res = mgr.execute_json(
+                        agent_name=self.agent_role or "manager",
+                        system_prompt=system_prompt,
+                        user_payload=user_payload,
+                    )
+                    self.last_metrics = {
+                        "status": "FAILOVER",
+                        "provider": mp_res["provider"],
+                        "model": mp_res["model"],
+                        "primary_provider": primary_label,
+                        "primary_error": f"{primary_label} skipped ({reason})",
+                        "retry_count": mp_res.get("retry_count", 0),
+                        "attempts": mp_res.get("attempts", 1),
+                        "failover_events": mp_res["failover_events"],
+                        "fallback_reason": mp_res.get("fallback_reason") or reason,
+                        "latency_ms": mp_res["latency_ms"],
+                    }
+                    self.metrics_history.append(self.last_metrics)
+                    return mp_res["raw_text"]
 
             if primary.is_configured():
                 try:

@@ -574,9 +574,14 @@ class OllamaAdapter(BaseProviderAdapter):
                 with urllib.request.urlopen(req, timeout=use_timeout) as resp:
                     raw = json.loads(resp.read().decode("utf-8"))
             except urllib.error.HTTPError as exc:
-                e_cls, cat = classify_http_error(exc.code, str(exc))
+                err_body = ""
+                try:
+                    err_body = exc.read().decode("utf-8", errors="replace")[:500]
+                except Exception:
+                    pass
+                e_cls, cat = classify_http_error(exc.code, err_body or str(exc))
                 raise ProviderCallError(
-                    f"ollama HTTP {exc.code}: {exc}",
+                    f"ollama HTTP {exc.code}: {err_body or exc}",
                     provider=self.name,
                     error_class=e_cls,
                     category=cat,
@@ -592,6 +597,13 @@ class OllamaAdapter(BaseProviderAdapter):
 
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
         text = str(((raw.get("message") or {}).get("content")) or "").strip()
+        if not text:
+            raise ProviderCallError(
+                "ollama returned empty response content.",
+                provider=self.name,
+                error_class="TRANSIENT",
+                category="empty_response",
+            )
         return ProviderResponse(
             text=text,
             provider=self.name,

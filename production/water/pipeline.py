@@ -43,6 +43,7 @@ import hashlib
 import json
 import logging
 import math
+import os
 import shutil
 import subprocess
 import time
@@ -133,6 +134,26 @@ class ProductionError(RuntimeError):
         self.error_type = error_type or "ProductionError"
         self.report = report
         super().__init__(message)
+
+
+def _check_disk_space(path: Path, min_free_mb: int | None = None) -> None:
+    """Fail cleanly before FFmpeg/render writes if free filesystem space is critically low."""
+    threshold_mb = (
+        int(min_free_mb)
+        if min_free_mb is not None
+        else int(os.environ.get("TERRAMIND_MIN_FREE_DISK_MB", "512") or 512)
+    )
+    if threshold_mb <= 0:
+        return
+    probe_target = path if path.exists() else path.parent
+    usage = shutil.disk_usage(str(probe_target))
+    free_mb = usage.free / (1024.0 * 1024.0)
+    if free_mb < threshold_mb:
+        raise ProductionError(
+            "render",
+            f"Insufficient free disk space to render safely ({free_mb:.1f} MiB free < {threshold_mb} MiB required).",
+            error_type="DiskSpaceError",
+        )
 
 
 def _now() -> str:
@@ -876,6 +897,12 @@ class ScreeningRoomPipeline:
             status_file = self.job_dir / "status.json"
             if status_file.is_file():
                 self.status = json.loads(status_file.read_text(encoding="utf-8"))
+                if self.status.get("status") == "VERIFIED" and (self.job_dir / "film.mp4").is_file():
+                    raise ProductionError(
+                        "intake",
+                        "Job is already VERIFIED; refusing to overwrite a completed production artifact.",
+                        error_type="VerifiedArtifactProtected",
+                    )
                 if self.status.get("script_source") == "manual":
                     self.script_source = "manual"
                     sc_file = self.job_dir / "04_script.json"
@@ -1892,9 +1919,21 @@ class ScreeningRoomPipeline:
                     self._add_artifact("scene_generation_state", scene_orch.state_path)
 
                 # --- Water renderer (audio sync + Illustrated Atlas / Veo clip composite + FFmpeg) -----
+                _check_disk_space(self.job_dir)
+                film_target = self.job_dir / "film.mp4"
+                film_backup = self.job_dir / "film_prev_attempt.mp4"
+                if film_target.is_file():
+                    shutil.copy2(film_target, film_backup)
                 self._stage_state("render", "RUNNING",
                                   "rendering Illustrated Atlas motion scenes, syncing audio, encoding H.264/AAC")
-                scene_timing = water_render.build(self.job_dir, episode)
+                try:
+                    scene_timing = water_render.build(self.job_dir, episode)
+                except Exception:
+                    if film_backup.is_file() and not film_target.is_file():
+                        shutil.copy2(film_backup, film_target)
+                    raise
+                if film_backup.is_file():
+                    film_backup.unlink(missing_ok=True)
                 # Persist enriched timing + clause sync_events back to episode.json
                 write_json(episode_path, episode)
                 film = self.job_dir / "film.mp4"
