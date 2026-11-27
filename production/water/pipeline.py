@@ -2307,10 +2307,11 @@ class ScreeningRoomPipeline:
             self._fail(exc.stage, exc.error_type, str(exc), exc.report)
             raise
         except Exception as exc:
-            self._fail(self.status.get("current_stage") or "unknown",
+            failed_stage = self.status.get("current_stage") or "unknown"
+            self._fail(failed_stage,
                        type(exc).__name__, str(exc), None)
             raise ProductionError(
-                self.status.get("current_stage") or "unknown",
+                failed_stage,
                 f"{type(exc).__name__}: {exc}",
                 error_type=type(exc).__name__,
             ) from exc

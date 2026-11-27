@@ -131,6 +131,27 @@ lock = JobAdmission()
 status = 'Ready'                 # fixture render status (Water v1.0.0 semantics)
 active_job: str | None = None    # job_id of the running dynamic production
 
+
+@app.before_request
+def _enforce_optional_api_token():
+    """Enforce constant-time bearer/header token auth on mutating /api/* routes when TERRAMIND_API_TOKEN is set."""
+    expected = str(os.environ.get("TERRAMIND_API_TOKEN") or "").strip()
+    if not expected:
+        return None
+    if request.method in ("GET", "HEAD", "OPTIONS") or not request.path.startswith("/api/"):
+        return None
+    import hmac as _hmac
+    auth_hdr = str(request.headers.get("Authorization") or "").strip()
+    supplied = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else ""
+    if not supplied:
+        supplied = str(request.headers.get("X-TerraMind-Token") or "").strip()
+    if not supplied or not _hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8")):
+        return jsonify(
+            error="Unauthorized: valid API token required for mutating /api/* operations.",
+            error_type="AUTH_REQUIRED",
+        ), 401
+    return None
+
 # Database ledger. Best-effort: the filesystem stays authoritative, so a
 # missing/locked database never breaks production or the API. Tests set
 # DB_ENABLED = False (or inject DB_MANAGER) to keep the real database clean.
@@ -2755,7 +2776,8 @@ def studio_system_health():
             if bdir.is_dir():
                 backups_count = len(list(bdir.glob("*.db")))
         except Exception as exc:
-            db_integrity = f"ERROR: {exc}"
+            from core.provider_manager import redact_secrets as _redact_sec
+            db_integrity = f"ERROR: {_redact_sec(str(exc))}"
 
     return jsonify({
         "status": "HEALTHY" if (db_integrity == "ok" and bool(shutil.which("ffmpeg"))) else "DEGRADED",
@@ -2776,16 +2798,39 @@ def studio_system_health():
     })
 
 
+DEFAULT_BIND_HOST = "127.0.0.1"
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def validate_bind_security(host: str, *, api_token: str = "", allow_unauthenticated_lan: bool = False) -> None:
+    """Refuse accidental unauthenticated non-loopback network exposure."""
+    h = str(host or DEFAULT_BIND_HOST).strip().lower()
+    if h not in LOOPBACK_HOSTS and not str(api_token or "").strip() and not allow_unauthenticated_lan:
+        raise ValueError(
+            f"Refusing to bind Screening Room to non-loopback interface '{host}' without TERRAMIND_API_TOKEN. "
+            "Use --host 127.0.0.1 (default), set TERRAMIND_API_TOKEN, or pass --allow-unauthenticated-lan explicitly."
+        )
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(
         description="TerraMind Screening Room — production interface")
-    parser.add_argument('--host', default=os.environ.get('HOST', '0.0.0.0'),
-                        help="bind address (default 0.0.0.0; use 127.0.0.1 to "
-                             "keep the site local-only)")
+    parser.add_argument('--host', default=os.environ.get('HOST', DEFAULT_BIND_HOST),
+                        help="bind address (default 127.0.0.1 local-only; non-loopback requires TERRAMIND_API_TOKEN)")
     parser.add_argument('--port', type=int,
                         default=int(os.environ.get('PORT', '8080')),
                         help="TCP port (default 8080)")
+    parser.add_argument('--allow-unauthenticated-lan', action='store_true',
+                        help="explicitly allow non-loopback bind without TERRAMIND_API_TOKEN (trusted private LAN only)")
     args = parser.parse_args()
+    try:
+        validate_bind_security(
+            args.host,
+            api_token=os.environ.get("TERRAMIND_API_TOKEN", ""),
+            allow_unauthenticated_lan=bool(args.allow_unauthenticated_lan),
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
 
     JOBS.mkdir(parents=True, exist_ok=True)
     # Start persistent restart-safe scheduled publication poller + recover any interrupted queue items

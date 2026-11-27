@@ -211,6 +211,11 @@ class DatabaseManager:
             dest_conn.close()
             source_conn.close()
 
+        try:
+            import os
+            os.chmod(destination, 0o600)
+        except OSError:
+            pass
         return destination
 
     # --- Episode Operations ---

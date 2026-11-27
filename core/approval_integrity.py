@@ -33,6 +33,14 @@ DEFAULT_APPROVAL_TTL_DAYS = 30
 FORBIDDEN_AUTOMATED_REVIEWERS: frozenset[str] = frozenset({
     "system", "auto", "automated", "bot", "scheduler", "cron",
     "terramind", "ai", "agent", "pipeline", "unknown", "none", "null",
+    "llm", "ollama", "gemini", "openai", "groq", "claude", "assistant",
+    "studiomanager", "studio_manager", "studiodirector", "studio_director",
+    "trendscout", "trend_scout", "researcher", "factchecker", "fact_checker",
+    "storyarchitect", "story_architect", "scriptwriter",
+    "creativedirector", "creative_director", "voicedirector", "voice_director",
+    "animator", "videoeditor", "video_editor",
+    "qualitycontroller", "quality_controller", "publisher",
+    "growthanalyst", "growth_analyst", "geminireviewer", "gemini_reviewer",
 })
 
 _BLOCKED_FACT_VERDICTS: frozenset[str] = frozenset({
@@ -72,6 +80,10 @@ def atomic_write_json(path: Path, payload: Any) -> None:
             fh.write(raw)
             fh.flush()
             os.fsync(fh.fileno())
+        try:
+            os.chmod(tmp_path, 0o600)
+        except OSError:
+            pass
         os.replace(str(tmp_path), str(path))
     except Exception:
         try:

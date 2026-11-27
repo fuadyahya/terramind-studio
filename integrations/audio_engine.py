@@ -273,8 +273,8 @@ class AudioEngine:
         self.frames_after_eos = int(frames_after_eos) if frames_after_eos is not None else None
         self.sampler_decode_steps = int(sampler_decode_steps) if sampler_decode_steps is not None else None
         self.preprocessor = TextPreprocessor()
-        _sibling_cli = Path(sys.executable).parent / "pocket-tts"
-        self._pocket_tts_cli = shutil.which("pocket-tts") or (str(_sibling_cli) if _sibling_cli.is_file() else None)
+        _venv_bin = str(Path(sys.executable).parent)
+        self._pocket_tts_cli = shutil.which("pocket-tts") or shutil.which("pocket-tts", path=_venv_bin)
 
     # ------------------------------------------------------------------
     # Public API

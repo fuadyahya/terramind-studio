@@ -56,7 +56,10 @@ VALID_PROVIDER_STATUSES: frozenset[str] = frozenset({
 
 # Secret patterns redacted from all logs, errors, and dashboard payloads
 _SECRET_RE = re.compile(
-    r"(sk-[A-Za-z0-9_\-]{12,}|gsk_[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}|Bearer\s+[A-Za-z0-9_\-\.]{12,})"
+    r"(sk-[A-Za-z0-9_\-]{12,}|gsk_[A-Za-z0-9_\-]{12,}|AIza[0-9A-Za-z_\-]{20,}"
+    r"|GOCSPX-[A-Za-z0-9_\-]{12,}|tmv1:[A-Za-z0-9_\-=]{16,}"
+    r"|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|xox[baprs]-[A-Za-z0-9\-]{12,}|Bearer\s+[A-Za-z0-9_\-\.]{12,})"
 )
 
 # Dedicated serialization lock so CPU-only 16GB RAM hosts never load multiple Ollama models simultaneously
@@ -64,13 +67,18 @@ _OLLAMA_INFERENCE_LOCK = threading.Lock()
 
 
 def redact_secrets(text: str, explicit_secrets: list[str] | None = None) -> str:
-    """Ensure API keys and bearer tokens NEVER appear in logs, errors, or UI."""
+    """Ensure API keys, OAuth secrets, vault envelopes, and query tokens NEVER appear in logs, errors, or UI."""
     out = str(text or "")
     for sec in (explicit_secrets or []):
         if sec and len(sec) >= 6:
             out = out.replace(sec, "[REDACTED]")
     out = _SECRET_RE.sub("[REDACTED]", out)
-    out = re.sub(r"([?&]key=)[^&\s]+", r"\1[REDACTED]", out)
+    out = re.sub(
+        r"([?&](?:key|api_key|access_token|refresh_token|client_secret|fb_exchange_token)=)[^&\s\"']+",
+        r"\1[REDACTED]",
+        out,
+        flags=re.IGNORECASE,
+    )
     return out
 
 

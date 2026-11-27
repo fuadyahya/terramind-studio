@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 import secrets
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from core.provider_manager import redact_secrets
 from database import DatabaseManager
 from publishing.base import ALL_PLATFORMS, HttpClient, PLATFORM_LABELS, PlatformConnector, PublishResult
 from publishing.connectors import CONNECTOR_CLASSES
@@ -241,7 +244,7 @@ class PublishingManager:
                 )
                 res = conn.check_connection(creds)
             except Exception as exc:
-                res = {"connected": False, "status": "EXPIRED", "error": str(exc)}
+                res = {"connected": False, "status": "EXPIRED", "error": redact_secrets(str(exc))}
 
         acc = self.db.upsert_platform_account(
             conn.platform,
@@ -250,7 +253,7 @@ class PublishingManager:
             account_handle=res.get("account_handle"),
             account_type=res.get("account_type"),
             connection_status=res.get("status") or ("CONNECTED" if res.get("connected") else "ERROR"),
-            policy_notes=res.get("error"),
+            policy_notes=redact_secrets(str(res.get("error") or "")) or None,
         )
         return {"platform": conn.platform, "connected": bool(res.get("connected")), "check": res, "account": acc}
 
@@ -329,8 +332,20 @@ class PublishingManager:
     # Prepare Episode Publishing Workspace (Read-Only Preview + Validation)
     # ------------------------------------------------------------------
 
+    _SAFE_JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,119}$")
+
+    def _resolve_safe_job_dir(self, job_id: str) -> Path:
+        raw = str(job_id or "").strip()
+        if not raw or "\x00" in raw or ".." in raw or "/" in raw or "\\" in raw or not self._SAFE_JOB_ID_RE.match(raw):
+            raise PublishingError(f"Invalid job_id '{job_id}': path traversal or unsafe characters rejected.")
+        base = self.jobs_dir.resolve()
+        candidate = (base / raw).resolve()
+        if not str(candidate).startswith(str(base) + os.sep):
+            raise PublishingError(f"Rejected job path outside jobs root for '{job_id}'.")
+        return candidate
+
     def _load_job_artifacts(self, job_id: str) -> tuple[Path, dict[str, Any], dict[str, Any], dict[str, Any]]:
-        job_dir = self.jobs_dir / job_id
+        job_dir = self._resolve_safe_job_dir(job_id)
         if not job_dir.is_dir():
             raise PublishingError(f"Job directory not found for '{job_id}'.")
 
@@ -459,8 +474,20 @@ class PublishingManager:
 
             # Idempotency & duplicate-dispatch protection (thread-safe across concurrent requests)
             with self._lock:
+                prior_jobs = self.db.list_publication_jobs(job_id=job_id, platform=plat, limit=10)
+                # Unconditional duplicate-publish guard: an episode already PUBLISHED or actively UPLOADING
+                # on this platform must NEVER be published twice even if a new idempotency token is supplied.
+                already_live = next(
+                    (
+                        pj for pj in prior_jobs
+                        if mode_u == "NOW" and pj.get("status") in ("UPLOADING", "PUBLISHED")
+                    ),
+                    None,
+                )
+                if already_live is not None:
+                    results[plat] = already_live
+                    continue
                 if not request_idempotency_token:
-                    prior_jobs = self.db.list_publication_jobs(job_id=job_id, platform=plat, limit=10)
                     active_dup = next(
                         (
                             pj for pj in prior_jobs
@@ -569,7 +596,7 @@ class PublishingManager:
 
         # Re-verify human approval gate, QC status, <=90s cap & MP4 integrity on every execution
         self.require_human_publication_approval(pj["job_id"])
-        job_dir = self.jobs_dir / pj["job_id"]
+        job_dir = self._resolve_safe_job_dir(pj["job_id"])
         master_mp4 = job_dir / "film.mp4"
         if master_mp4.is_file():
             self._verify_release_qc_and_fingerprint(pj["job_id"], job_dir, master_mp4)
@@ -603,8 +630,9 @@ class PublishingManager:
             try:
                 creds = self._ensure_fresh_credentials(conn, creds)
             except Exception as exc:
-                self.db.update_publication_job(pub_job_id, status="FAILED", error_message=f"Token refresh failed: {exc}")
-                self.db.record_publication_attempt(pub_job_id, status="FAILED", error_message=str(exc))
+                safe_err = redact_secrets(str(exc))
+                self.db.update_publication_job(pub_job_id, status="FAILED", error_message=f"Token refresh failed: {safe_err}")
+                self.db.record_publication_attempt(pub_job_id, status="FAILED", error_message=safe_err)
                 return self.db.get_publication_job(pub_job_id)  # type: ignore[return-value]
 
         try:
@@ -621,16 +649,16 @@ class PublishingManager:
                     )
                     res = conn.publish_video(media_path, metadata, creds, options)
                 except Exception as exc:
-                    res = PublishResult(status="FAILED", http_status=401, error_message=f"Token expired and refresh failed: {exc}")
+                    res = PublishResult(status="FAILED", http_status=401, error_message=f"Token expired and refresh failed: {redact_secrets(str(exc))}")
         except Exception as exc:
-            res = PublishResult(status="FAILED", error_message=f"Unexpected connector error: {exc}")
+            res = PublishResult(status="FAILED", error_message=f"Unexpected connector error: {redact_secrets(str(exc))}")
 
         now = _utc_now()
         update_fields: dict[str, Any] = {
             "status": res.status,
             "external_post_id": res.external_post_id or pj.get("external_post_id"),
             "external_post_url": res.external_post_url or pj.get("external_post_url"),
-            "error_message": res.error_message,
+            "error_message": redact_secrets(str(res.error_message)) if res.error_message else None,
             "manual_instructions": res.manual_instructions or pj.get("manual_instructions") or {},
         }
         if res.status == "PUBLISHED":

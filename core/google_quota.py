@@ -926,8 +926,22 @@ class GoogleResourceCenter:
                     (json.dumps(merged), row["notification_id"]),
                 )
 
+    _ALLOWED_PROVIDER_STATE_COLS: frozenset[str] = frozenset({
+        "product_name", "integration_type", "connection_status", "availability",
+        "quota_state", "quota_source", "usage_count", "usage_tokens",
+        "quota_limit", "remaining_quota", "quota_unit", "quota_period",
+        "reset_at_utc", "reset_is_estimate", "reset_basis", "rate_limit_status",
+        "billing_status", "estimated_cost_usd", "budget_config_json",
+        "capabilities_json", "models_json", "commercial_notes",
+        "limitations_json", "fallback_behavior", "last_verified_at",
+        "last_refresh_at", "last_error", "updated_at",
+    })
+
     def _update_state(self, provider_id: str, **fields: Any) -> None:
         fields["updated_at"] = utc_now_iso()
+        invalid = set(fields) - self._ALLOWED_PROVIDER_STATE_COLS
+        if invalid:
+            raise ValueError(f"Invalid google_provider_state column(s): {sorted(invalid)}")
         cols = ", ".join(f"{k} = ?" for k in fields)
         vals = list(fields.values()) + [provider_id]
         with self.db.transaction() as conn:
