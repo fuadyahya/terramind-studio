@@ -479,6 +479,52 @@ def _draw_primitive_object(
     elif p == "arrows":
         d.line((cx - 120, cy, cx + 120, cy), fill=acc, width=6)
         d.polygon([(cx + 128, cy), (cx + 106, cy - 12), (cx + 106, cy + 12)], fill=acc)
+    elif p == "neural_network":
+        # Prefrontal attentional gating diagram: incoming sensory inputs -> selective gate -> working-memory hub
+        gate_x = cx - 22
+        d.rounded_rectangle((gate_x - 16, cy - 155, gate_x + 16, cy + 155), radius=8, fill=surf, outline=sec, width=3)
+        in_ys = (-105, -35, 35, 105)
+        hub_x, hub_y = cx + 165, cy
+        d.ellipse((hub_x - 56 * sc, hub_y - 56 * sc, hub_x + 56 * sc, hub_y + 56 * sc), fill=surf, outline=prim, width=4)
+        d.ellipse((hub_x - 20 * sc, hub_y - 20 * sc, hub_x + 20 * sc, hub_y + 20 * sc), fill=sec, outline=ink, width=2)
+        for idx_n, oy in enumerate(in_ys):
+            sx_n, sy_n = cx - 215, cy + oy
+            d.ellipse((sx_n - 18, sy_n - 18, sx_n + 18, sy_n + 18), fill=surf, outline=prim if idx_n in (1, 2) else acc, width=3)
+            u_sig = (t * 1.35 + idx_n * 0.23) % 1.0
+            if idx_n in (1, 2):
+                # Task-relevant signals pass cleanly through prefrontal gate into working memory
+                d.line((sx_n + 18, sy_n, gate_x, sy_n), fill=prim, width=4)
+                d.line((gate_x, sy_n, hub_x - 52, hub_y + oy * 0.25), fill=sec, width=4)
+                px_s = sx_n + (hub_x - 52 - sx_n) * u_sig
+                py_s = sy_n + (hub_y + oy * 0.25 - sy_n) * max(0.0, (u_sig - 0.45) / 0.55)
+                d.ellipse((px_s - 8, py_s - 8, px_s + 8, py_s + 8), fill=sec, outline=ink, width=2)
+            else:
+                # Distractor signals are attenuated/blocked at the inhibitory gate
+                d.line((sx_n + 18, sy_n, gate_x - 18, sy_n), fill=_hex_rgba(pal["accent"], 150), width=3)
+                px_d = sx_n + (gate_x - 26 - sx_n) * min(1.0, u_sig * 1.2)
+                d.ellipse((px_d - 6, sy_n - 6, px_d + 6, sy_n + 6), fill=acc)
+    elif p == "optical_prism":
+        # Atmospheric hexagonal ice crystal refracting solar rays at 22 degrees into a luminous halo ring
+        halo_r = 188 * sc
+        d.ellipse((cx - halo_r, cy - halo_r, cx + halo_r, cy + halo_r), outline=_hex_rgba(pal["secondary"], 185), width=5)
+        d.ellipse((cx - halo_r - 10, cy - halo_r - 10, cx + halo_r + 10, cy + halo_r + 10), outline=_hex_rgba(pal["primary"], 110), width=3)
+        hex_r = 72 * sc
+        rot = 0.18 * math.sin(t * 2.0 * math.pi)
+        hex_pts = [
+            (cx + hex_r * math.cos(rot + k * math.pi / 3.0), cy + hex_r * math.sin(rot + k * math.pi / 3.0))
+            for k in range(6)
+        ]
+        d.polygon(hex_pts, fill=(38, 72, 108, 225), outline=ink)
+        # Incoming solar beam from left refracting into upper & lower 22-degree halo rays
+        d.line((cx - 260, cy, cx - hex_r * 0.85, cy), fill=sec, width=6)
+        for sign in (-1, 1):
+            tx_r = cx + halo_r * math.cos(sign * 0.38)
+            ty_r = cy + halo_r * math.sin(sign * 0.38)
+            d.line((cx, cy, tx_r, ty_r), fill=prim if sign < 0 else acc, width=5)
+            u_p = (t * 1.4 + (0.0 if sign < 0 else 0.5)) % 1.0
+            px_r = cx + (tx_r - cx) * u_p
+            py_r = cy + (ty_r - cy) * u_p
+            d.ellipse((px_r - 8, py_r - 8, px_r + 8, py_r + 8), fill=sec, outline=ink, width=2)
     else:
         # Structured layered editorial concept diagram (clear depth planes + directional causal flow)
         panel_l, panel_r = cx - 258, cx + 258

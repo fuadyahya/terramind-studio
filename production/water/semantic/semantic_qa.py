@@ -61,7 +61,10 @@ _DOMAIN_COMPAT_GROUPS: dict[str, frozenset[str]] = {
     "energy": frozenset({"energy", "geology", "engineering", "science"}),
     "space": frozenset({"space", "science", "physics"}),
     "history": frozenset({"history"}),
-    "science": frozenset({"science", "geophysics", "geology", "biology", "physics", "engineering", "space"}),
+    "story": frozenset({"story", "history"}),
+    "psychology": frozenset({"psychology", "biology", "science", "medicine"}),
+    "phenomena": frozenset({"phenomena", "science", "geophysics", "geology", "physics", "space"}),
+    "science": frozenset({"science", "geophysics", "geology", "biology", "physics", "engineering", "space", "phenomena", "psychology"}),
 }
 
 

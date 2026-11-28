@@ -192,6 +192,14 @@ E2E_SCENARIOS: dict[str, dict[str, str]] = {
         "pillar": "space",
         "topic": "How Do Satellites Stay in Orbit Without Falling?",
     },
+    "psychology": {
+        "pillar": "psychology",
+        "topic": "How Does Working Memory Filter Distractions in the Human Brain?",
+    },
+    "phenomena": {
+        "pillar": "phenomena",
+        "topic": "How Do Ice Crystals in High Clouds Create Solar Halos?",
+    },
 }
 
 
@@ -500,16 +508,18 @@ def run_stress(out_root: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run TerraMind Phase 3 E2E & Stress Validation.")
-    parser.add_argument("--e2e", action="store_true", help="Run the 4 live M4 E2E video productions sequentially.")
+    parser.add_argument("--e2e", action="store_true", help="Run live E2E video productions sequentially.")
     parser.add_argument("--stress", action="store_true", help="Run M3 CPU-first stress scenarios (S4-S8).")
-    parser.add_argument("--only", choices=["science", "history", "story", "space"], default=None)
+    parser.add_argument("--only", choices=list(E2E_SCENARIOS.keys()), default=None)
+    parser.add_argument("--pillars", default=None, help="Comma-separated pillar keys to run sequentially.")
+    parser.add_argument("--out-dir", default=None, help="Override isolated validation output directory.")
     parser.add_argument("--resume-job-id", default=None)
     args = parser.parse_args()
     if not args.e2e and not args.stress:
         args.e2e = True
         args.stress = True
 
-    out_root = REPO_ROOT / "delivery" / "phase3_validation"
+    out_root = (REPO_ROOT / args.out_dir).resolve() if args.out_dir else (REPO_ROOT / "delivery" / "phase3_validation")
     out_root.mkdir(parents=True, exist_ok=True)
     # Strict DB isolation
     os.environ["TERRAMIND_DB_PATH"] = str(out_root / "phase3_e2e_terramind.db")
@@ -526,7 +536,12 @@ def main() -> int:
 
     ok_all = True
     if args.e2e:
-        keys = [args.only] if args.only else ["science", "history", "story", "space"]
+        if args.pillars:
+            keys = [k.strip() for k in args.pillars.split(",") if k.strip() in E2E_SCENARIOS]
+        elif args.only:
+            keys = [args.only]
+        else:
+            keys = ["science", "history", "story", "space"]
         e2e_sum = run_e2e(out_root, keys, args.resume_job_id)
         if not all(e2e_sum["episodes"].get(k, {}).get("status") == "VERIFIED" for k in keys):
             ok_all = False

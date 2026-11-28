@@ -129,6 +129,21 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
         )
         labels.append(SceneLabel(text="LATERAL SEISMIC OSCILLATION", position=(0.5, 0.75), accent=True))
         cam_move = "pan_left"
+    elif "seismograph" in ent_types:
+        objs.append(
+            SceneObject(
+                id="borehole_seismometer_station",
+                primitive="seismograph",
+                object_type="seismograph",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.49),
+                motion_class="stationary",
+                animation=AnimationSpec(type="static", amplitude=0.0, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
+        cam_move = "zoom_in"
     elif "acoustic_wave" in ent_types:
         objs.append(
             SceneObject(
@@ -188,6 +203,62 @@ def _compose_declarative_objects(concept: SemanticConcept) -> tuple[list[SceneOb
         )
         labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.75), accent=True))
         cam_move = "pan_right"
+    elif domain == "psychology" or "cognitive_network" in ent_types:
+        objs.append(
+            SceneObject(
+                id="prefrontal_neural_gate",
+                primitive="neural_network",
+                object_type="cognitive_network",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.48),
+                motion_class="moving",
+                animation=AnimationSpec(type="particle_motion", amplitude=0.95, frequency=1.1),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="synaptic_signal_stream",
+                primitive="waves",
+                object_type="physical_object",
+                role="secondary",
+                layer=2,
+                position=(0.5, 0.54),
+                motion_class="moving",
+                relationships=[ObjectRelationship(type="interacting_with", target="prefrontal_neural_gate", strength=0.4)],
+                animation=AnimationSpec(type="wave_propagation", amplitude=0.8, frequency=1.0),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
+        cam_move = "push_in"
+    elif domain == "phenomena" or "optical_phenomenon" in ent_types:
+        objs.append(
+            SceneObject(
+                id="atmospheric_ice_prism",
+                primitive="optical_prism",
+                object_type="optical_phenomenon",
+                role="primary",
+                layer=1,
+                position=(0.5, 0.47),
+                motion_class="moving",
+                animation=AnimationSpec(type="wave_propagation", amplitude=1.0, frequency=1.1),
+            )
+        )
+        objs.append(
+            SceneObject(
+                id="refracted_light_photons",
+                primitive="particles",
+                object_type="physical_object",
+                role="secondary",
+                layer=2,
+                position=(0.5, 0.50),
+                motion_class="moving",
+                relationships=[ObjectRelationship(type="causing_movement_in", target="atmospheric_ice_prism", strength=0.5)],
+                animation=AnimationSpec(type="particle_motion", amplitude=0.85, frequency=1.05),
+            )
+        )
+        labels.append(SceneLabel(text=concept.concept.replace("_", " "), position=(0.5, 0.74), accent=True))
+        cam_move = "tracking"
     elif "water_body" in ent_types or "sensor_detection" in actions or domain in ("oceanography", "hydrology", "climate"):
         objs.append(
             SceneObject(
@@ -255,6 +326,10 @@ def _audio_cue_for_concept(concept: SemanticConcept) -> str:
         return "historical_ambience"
     if dom == "biology":
         return "organic_pulse"
+    if dom == "psychology":
+        return "organic_pulse"
+    if dom == "phenomena":
+        return "ambient_pulse"
     return "ambient_pulse"
 
 

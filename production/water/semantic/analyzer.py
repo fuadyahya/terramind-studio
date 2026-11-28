@@ -39,13 +39,17 @@ _ENTITY_LEXICON: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
     ("biological_cell", "organism", "primary", ("leaf", "leaves", "chloroplast", "chlorophyll", "photosynthesis", "sunlight", "glucose", "oxygen", "carbon dioxide", "cell", "membrane", "root", "plant", "neuron", "heart", "blood", "dna", "enzyme")),
     ("structural_bridge", "structure", "primary", ("suspension", "cable", "truss", "tension", "compression", "beam", "span", "deck", "pier")),
     ("volcanic_system", "phenomenon", "primary", ("volcano", "magma", "lava", "caldera", "eruption", "ash", "crater", "vent")),
+    ("cognitive_network", "organism", "primary", ("brain", "mind", "working memory", "attention", "prefrontal", "cortex", "distraction", "distractions", "synapse", "synapses", "neural", "cognitive", "perception", "dream", "dreams", "focus", "mental", "sensory")),
+    ("optical_phenomenon", "phenomenon", "primary", ("halo", "halos", "solar halo", "mirage", "mirages", "aurora", "prism", "prisms", "ice crystal", "ice crystals", "cirrus", "refract", "refraction", "rainbow", "bioluminescen", "optical")),
     ("story_motif", "historical_artifact", "primary", ("watchmaker", "letter", "parcel", "harbor", "clock", "clockmaker", "lantern", "lamp", "fog", "village", "weaver", "pier", "skiff", "doorstep", "workshop", "porch", "memory")),
 )
 
 # Action lexicon: (canonical_action, motion_type, trigger_terms)
 _ACTION_LEXICON: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("story_progression", "progressive_reveal", ("deliver", "open", "arrive", "knock", "wait", "whisper", "reveal", "shine", "glow", "reconcil", "remember", "return", "hear")),
-    ("buildings_oscillate_laterally", "lateral_oscillation", ("sway", "swaying", "oscillat", "shake", "shaking", "tremor", "rocking")),
+    ("cognitive_filtering", "signal_recording", ("filter", "filtering", "focus", "focusing", "suppress", "ignore", "gating", "prioritiz", "hold", "retain", "process", "select", "recall")),
+    ("optical_refraction", "wave_propagation", ("refract", "refracting", "bend", "bending", "scatter", "scattering", "disperse", "shimmer", "sparkle")),
+    ("buildings_oscillate_laterally", "lateral_oscillation", ("sway", "swaying", "oscillat", "shake", "shaking", "tremor", "rocking", "rock back", "back and forth")),
     ("fault_rupture_slip", "sudden_slip", ("rupture", "snap", "slip", "give way", "fracture")),
     ("wave_propagation", "wave_propagation", ("travel", "race", "propagat", "radiat", "pushing and pulling", "shear", "shearing", "compression", "ripple", "rolling")),
     ("sensor_detection", "signal_recording", ("detect", "record", "measure", "pinpoint", "triangulat", "monitor", "alert", "broadcast")),
@@ -115,6 +119,12 @@ def _match_domain_rules(text: str, topic: str, pillar: str, ent_types: set[str])
 
     if pillar.lower() == "story" or any(k in text for k in ("watchmaker", "forgotten parcel", "original drama", "folklore", "moral parable", "cultural fable")):
         return "story", _slugify(topic, 2), "narrative_drama_stage", "story_narrative"
+
+    if pillar.lower() == "psychology" or any(k in text for k in ("working memory", "prefrontal", "cognitive", "distraction", "deja vu", "déjà vu")):
+        return "psychology", _slugify(topic, 2), "cognitive_neural_stage", "scientific_diagram"
+
+    if pillar.lower() == "phenomena" or any(k in text for k in ("solar halo", "ice crystal", "cirrus", "mirage", "aurora", "bioluminescen")):
+        return "phenomena", _slugify(topic, 2), "atmospheric_optical_stage", "physical_mechanism"
 
     if any(k in text for k in ("rome", "roman", "ancient", "medieval", "empire", "aqueduct", "silk road", "printing press", "gutenberg", "pyramid", "cathedral", "century", "history")) or pillar.lower() == "history":
         return "history", _slugify(topic, 2), "historical_environment", "historical_reconstruction"
@@ -194,6 +204,10 @@ def _derive_specific_concept(domain: str, entities: list[SemanticEntity], action
         return f"historical_{_slugify(clause, 3)}"
     if domain == "story":
         return f"story_{_slugify(clause, 3)}"
+    if domain == "psychology":
+        return f"cognitive_{_slugify(clause, 3)}"
+    if domain == "phenomena":
+        return f"phenomena_{_slugify(clause, 3)}"
 
     # Generic domain-independent synthesis from primary entity + action or clause
     if entities and actions:

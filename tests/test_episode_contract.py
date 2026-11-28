@@ -125,7 +125,7 @@ class BuildEpisodeTests(unittest.TestCase):
             )
         self.assertEqual(episode["topic"], "Why is the night sky dark?")
         self.assertEqual(episode["series_label"], "SPACE STUDIES")
-        self.assertEqual(episode["footer_label"], "ASTRONOMY   /   EPISODE 07")
+        self.assertEqual(episode["footer_label"], "COSMOS & ASTRONOMY   /   EPISODE 07")
         self.assertEqual(len(episode["scenes"]), 2)
         # narration carried VERBATIM
         self.assertEqual(episode["scenes"][0]["narration"], narrations[0])

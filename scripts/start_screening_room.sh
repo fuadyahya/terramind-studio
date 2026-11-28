@@ -7,13 +7,14 @@
 # history. Nothing here rebuilds or replaces that implementation.
 #
 # Usage:
-#   scripts/start_screening_room.sh                 # http://0.0.0.0:8080
+#   scripts/start_screening_room.sh                 # http://127.0.0.1:8080
 #   HOST=127.0.0.1 PORT=9000 scripts/start_screening_room.sh
+#   TERRAMIND_API_TOKEN=... HOST=0.0.0.0 scripts/start_screening_room.sh
 #   scripts/start_screening_room.sh --foreground    # same, but no backgrounding
 #
 # Environment:
-#   HOST           bind address (default 0.0.0.0 — required for a LAN/WSL2
-#                  preview; use 127.0.0.1 to keep it local-only)
+#   HOST           bind address (default 127.0.0.1 loopback; non-loopback LAN
+#                  binds require TERRAMIND_API_TOKEN per SEC-01)
 #   PORT           port (default 8080)
 #   VENV           virtualenv directory (default .venv)
 #   DEPLOY_API_KEY read from the environment; production runs refuse without it
@@ -25,7 +26,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-HOST="${HOST:-0.0.0.0}"
+HOST="${HOST:-127.0.0.1}"
 PORT="${PORT:-8080}"
 VENV="${VENV:-.venv}"
 FOREGROUND=0
