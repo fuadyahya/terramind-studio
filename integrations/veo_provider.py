@@ -40,6 +40,21 @@ from typing import Any, Callable
 # ---------------------------------------------------------------------------
 
 VEO_MODELS: dict[str, dict[str, Any]] = {
+    "gemini-omni-1.2-flash": {
+        "model_id": "gemini-omni-1.2-flash",
+        "surface": "gemini_api",
+        "tier": "standard_production",
+        "supported_durations": (3, 4, 6, 8, 10, 12, 15),
+        "reference_image_required_duration": 8,
+        "max_reference_images": 3,
+        "supports_reference_images": True,
+        "supports_last_frame": True,
+        "supported_aspect_ratios": ("9:16", "16:9"),
+        "supported_resolutions": ("720p", "1080p"),
+        "fps": 24,
+        "usd_per_second_video_only": 0.10,
+        "usd_per_second_with_audio": 0.15,
+    },
     "veo-3.1-generate-001": {
         "model_id": "veo-3.1-generate-001",
         "surface": "vertex_ai",

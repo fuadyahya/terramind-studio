@@ -10,12 +10,11 @@
   "content_pillars": [
     "science",
     "history",
-    "space",
+    "technology",
     "psychology",
-    "phenomena",
-    "story"
+    "phenomena"
   ],
-  "content_pillars_note": "Six approved TerraMind categories (Science, History, Space, Psychology, Phenomena, Story). Topic routing lives in core/director.py:_infer_pillar; legacy pillar value 'technology' remains supported as a Science/Engineering alias for historical jobs.",
+  "content_pillars_note": "Five supported pillars. Topic routing lives in core/director.py:_infer_pillar (topic-aware, never a fixed topic list); astronomy is a science sub-domain and the renderer specialises its plate identity (SPACE STUDIES / ASTRONOMY) via production/water/episode.resolve_identity. The legacy pillar value 'space' is still accepted for historical jobs and explicit requests.",
   "visual_style": "rich_illustrated_cartoon_explainer",
   "atlas_style": "illustrated_atlas_motion_explainer",
   "golden_reference": "V2.1-Follow-the-Bolt.mp4",
@@ -39,7 +38,10 @@
     "clip_duration_seconds": 8,
     "max_reference_images": 3,
     "max_cost_usd": 0.0,
-    "allow_silent_local_fallback": false
+    "allow_silent_local_fallback": false,
+    "gemini_omni_model": "gemini-omni-1.2-flash",
+    "flow_hybrid_provider": "flow_import",
+    "style_preset": "viral_history_25d"
   },
   "llm": {
     "_policy": "PRODUCTION: Explicit provider selection with allow_fallback=false (no silent provider switching, no automatic paid fallback). Preferred cloud option: Gemini API Free Tier (primary=\"gemini\"). Explicitly selectable alternatives: DeepSeek Deploy (primary=\"deploy\" or TERRAMIND_LLM_PROVIDER=deploy) and local Ollama (provider=\"ollama\" or TERRAMIND_LLM_PROVIDER=ollama). Never re-enable allow_fallback for a real production run.",
@@ -146,5 +148,15 @@
   },
   "target_duration_min_seconds": 75,
   "target_duration_max_seconds": 85,
-  "hard_duration_limit_seconds": 90
+  "hard_duration_limit_seconds": 90,
+  "cinematic_assembly": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 24,
+    "transition_seconds": 0.25,
+    "caption_bottom_safe_ratio": 0.18,
+    "caption_max_words_per_chunk": 3,
+    "bgm_sidechain_ducking": true,
+    "target_lufs": -16.0
+  }
 }

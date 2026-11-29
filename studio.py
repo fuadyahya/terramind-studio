@@ -105,6 +105,45 @@ def main() -> int:
         help="Resume an existing failed/interrupted job_id from its last PASSED stage",
     )
 
+    flow_export_parser = sub.add_parser(
+        "flow-export",
+        help="Export Google Flow / Gemini Omni Flash Character Bible & 9:16 Shot Sheet for a job",
+    )
+    flow_export_parser.add_argument(
+        "--job", required=True,
+        help="Path to job directory containing episode.json (e.g. delivery/jobs/<job_id>)",
+    )
+    flow_export_parser.add_argument(
+        "--style", choices=["viral_history_25d", "rich_illustrated_cartoon"],
+        default="viral_history_25d",
+        help="Visual direction preset for Character Bible & Flow prompts (default: viral_history_25d)",
+    )
+
+    flow_assemble_parser = sub.add_parser(
+        "flow-assemble",
+        help="Assemble imported Google Flow / Omni clips into 1080x1920 24fps MP4 with whip-pan, ducked BGM & viral captions",
+    )
+    flow_assemble_parser.add_argument(
+        "--job", required=True,
+        help="Path to job directory containing episode.json and flow_kit/clips/",
+    )
+    flow_assemble_parser.add_argument(
+        "--clips-dir",
+        help="Optional custom folder holding scene_01.mp4 .. scene_NN.mp4 (default: <job>/flow_kit/clips)",
+    )
+    flow_assemble_parser.add_argument(
+        "--bgm",
+        help="Optional background orchestral music file (.mp3/.wav) for automatic sidechain ducking",
+    )
+    flow_assemble_parser.add_argument(
+        "--voiceover",
+        help="Optional single full-episode voiceover audio file (overrides per-scene takes)",
+    )
+    flow_assemble_parser.add_argument("--width", type=int, default=1080, help="Output width (default: 1080)")
+    flow_assemble_parser.add_argument("--height", type=int, default=1920, help="Output height (default: 1920)")
+    flow_assemble_parser.add_argument("--no-whisper", action="store_true", help="Skip faster-whisper and use episode alignment")
+    flow_assemble_parser.add_argument("--no-captions", action="store_true", help="Disable burned-in viral ASS captions")
+
     run_parser = sub.add_parser("run", help="Run the content-production pipeline")
     run_parser.add_argument("--topic", help="A topic for this Short")
     run_parser.add_argument("--pillar", choices=_pillar_choices(),
@@ -258,6 +297,36 @@ def main() -> int:
             "auto_publish_allowed": report.get("auto_publish_allowed"),
         })
         return 0 if result["status"] == "VERIFIED" else 1
+
+    if args.command == "flow-export":
+        from production.water.omni_flow_studio import export_flow_kit
+        jdir = Path(args.job)
+        ep_path = jdir / "episode.json"
+        if not ep_path.is_file():
+            print(f"ERROR: episode.json not found in {jdir}", file=sys.stderr)
+            return 2
+        episode = json.loads(ep_path.read_text(encoding="utf-8"))
+        kit = export_flow_kit(jdir, episode, style_preset=args.style)
+        print_json({"status": "FLOW_KIT_EXPORTED", **kit})
+        return 0
+
+    if args.command == "flow-assemble":
+        from production.water.cinematic_assembler import AssemblyConfig, assemble_cinematic_episode
+        cfg = AssemblyConfig(
+            width=int(args.width),
+            height=int(args.height),
+            prefer_whisper=not bool(args.no_whisper),
+            burn_captions=not bool(args.no_captions),
+        )
+        res = assemble_cinematic_episode(
+            Path(args.job),
+            clips_dir=Path(args.clips_dir) if args.clips_dir else None,
+            bgm_path=Path(args.bgm) if args.bgm else None,
+            voiceover_path=Path(args.voiceover) if args.voiceover else None,
+            config=cfg,
+        )
+        print_json(res)
+        return 0
 
     if args.command == "run":
         result = director.run(
