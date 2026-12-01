@@ -120,6 +120,54 @@ def read_job(folder: Path) -> dict[str, Any] | None:
     }
 
 
+def collect_jobs(jobs_root: Path) -> tuple[list[tuple[Path, dict[str, Any] | None]],
+                                             list[tuple[Path, str]]]:
+    """Resolve exactly one authoritative folder per ledger ``job_id``.
+
+    A folder such as ``<job_id>_repaired`` can carry a ``status.json`` that
+    still names the *original* ``job_id``. Mirroring both folders onto the
+    same row made one sync run write the canonical values and then overwrite
+    them with the copy's values (FAILED -> COMPLETED -> FAILED), so the
+    mirror never converged. The canonical folder is the one whose directory
+    name equals the claimed ``job_id``; any other folder claiming that id is an
+    alias copy that is reported (never silently dropped) but not written. When
+    no canonical folder exists, the lexicographically first claimant is used so
+    the choice stays deterministic.
+
+    Returns ``(jobs, aliases)`` where ``jobs`` is ``[(folder, read_job(...))]``
+    in sorted folder order and ``aliases`` is ``[(alias_folder, job_id)]``.
+    """
+    folders = sorted(path for path in jobs_root.iterdir() if path.is_dir()) \
+        if jobs_root.is_dir() else []
+    read = [(folder, read_job(folder)) for folder in folders]
+    claimants: dict[str, list[Path]] = {}
+    for folder, job in read:
+        if job is not None:
+            claimants.setdefault(job["job_id"], []).append(folder)
+    authoritative: dict[str, Path] = {}
+    for job_id, owners in claimants.items():
+        exact = [folder for folder in owners if folder.name == job_id]
+        authoritative[job_id] = exact[0] if exact else owners[0]
+    jobs: list[tuple[Path, dict[str, Any] | None]] = []
+    aliases: list[tuple[Path, str]] = []
+    for folder, job in read:
+        if job is not None and authoritative[job["job_id"]] != folder:
+            aliases.append((folder, job["job_id"]))
+            continue
+        jobs.append((folder, job))
+    return jobs, aliases
+
+
+def _report_aliases(aliases: list[tuple[Path, str]]) -> None:
+    for folder, job_id in aliases:
+        status = _read_json(folder / "status.json")
+        error = status.get("error") if isinstance(status.get("error"), dict) else {}
+        detail = f", error: {str(error.get('message'))[:160]}" if error else ""
+        print(f"[alias] {folder.name}: claims job_id {job_id} "
+              f"(status {str(status.get('status') or 'UNKNOWN').upper()}{detail}) "
+              f"— preserved on disk, not mirrored over the canonical folder")
+
+
 def ledger_row(manager: DatabaseManager, job_id: str) -> dict[str, Any] | None:
     with manager.transaction() as conn:
         # every mirrored column must be selected: a column left out here looks
@@ -144,15 +192,15 @@ def approval_signatures(manager: DatabaseManager, job_id: str) -> set[tuple]:
 
 def sync(manager: DatabaseManager, jobs_root: Path, *, dry_run: bool) -> int:
     """Write missing rows/values. Returns the number of jobs left inconsistent."""
-    folders = sorted(path for path in jobs_root.iterdir() if path.is_dir()) \
-        if jobs_root.is_dir() else []
+    jobs, aliases = collect_jobs(jobs_root)
+    folders = [folder for folder, _job in jobs] + [folder for folder, _ in aliases]
     if not folders:
         print(f"No job directories under {jobs_root}")
         return 2
+    _report_aliases(aliases)
 
     written = skipped = inconsistent = 0
-    for folder in folders:
-        job = read_job(folder)
+    for folder, job in jobs:
         if job is None:
             print(f"[skip] {folder.name}: no readable status.json")
             skipped += 1
@@ -264,10 +312,9 @@ def sync(manager: DatabaseManager, jobs_root: Path, *, dry_run: bool) -> int:
 def check(manager: DatabaseManager, jobs_root: Path) -> int:
     """Verify the mirror matches the disk. Returns the number of mismatches."""
     mismatches = 0
-    folders = sorted(path for path in jobs_root.iterdir() if path.is_dir()) \
-        if jobs_root.is_dir() else []
-    for folder in folders:
-        job = read_job(folder)
+    jobs, aliases = collect_jobs(jobs_root)
+    _report_aliases(aliases)
+    for _folder, job in jobs:
         if job is None or job.get("incomplete"):
             continue
         row = ledger_row(manager, job["job_id"])

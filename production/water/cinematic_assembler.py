@@ -26,17 +26,21 @@ from pathlib import Path
 from typing import Any
 
 from production.water.audio_mixer import AudioMixConfig, mix_cinematic_audio
+from production.water.auto_sfx import build_episode_sfx_track
 from production.water.omni_flow_studio import discover_imported_clips
 from production.water.viral_captions import CaptionStyle, generate_viral_ass
 
 _XFADE_MAP: dict[str, str] = {
     "whip_pan": "slideleft",
+    "whip_right": "slideright",
+    "whip_up": "slideup",
     "whip": "slideleft",
     "slide_pan": "slideleft",
+    "crash_zoom": "circleopen",
     "wipe_left": "wipeleft",
     "wipe_up": "wipeup",
-    "zoom_through": "zoomin",
-    "camera_push_through": "zoomin",
+    "zoom_through": "circleopen",
+    "camera_push_through": "circleopen",
     "dip_to_dark": "fadeblack",
     "dip_cut": "fadeblack",
     "mask_reveal": "diagtl",
@@ -53,13 +57,14 @@ class AssemblyConfig:
     width: int = 1080
     height: int = 1920
     fps: int = 24
-    transition_seconds: float = 0.25   # 6 frames @ 24 fps for snappy whip-pan feel
+    transition_seconds: float = 0.17   # 4 frames @ 24 fps for ultra-snappy ZelvaStudio whip-pan
     crf: int = 19
     preset: str = "medium"
     prefer_whisper: bool = True
     whisper_model: str = "base.en"
     burn_captions: bool = True
-    include_clip_sfx: bool = False
+    include_clip_sfx: bool = True
+    enable_auto_sfx: bool = True
     ffmpeg_path: str = "ffmpeg"
     ffprobe_path: str = "ffprobe"
 
@@ -109,24 +114,50 @@ def _concat_scene_audio(
     return output_wav
 
 
-def _normalize_clip_to_duration(
-    src_clip: Path,
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _animate_still_image_to_clip(
+    src_img: Path,
     dst_clip: Path,
     target_duration: float,
     cfg: AssemblyConfig,
+    *,
+    scene_index: int = 1,
+    camera_hint: str = "",
 ) -> Path:
-    """Normalize any clip to exact WxH @ fps and exact `target_duration` seconds."""
-    dur = max(0.6, float(target_duration))
+    """Turn a 0-credit 9:16 still image into a smooth 24fps 2.5D Ken Burns clip (FFmpeg 4.4.2 safe)."""
+    dur = max(0.8, float(target_duration))
+    frames = max(12, int(round(dur * cfg.fps)))
+    hint = str(camera_hint or "").lower()
+
+    # Scale up slightly first so zoompan stays crisp without pixelation
+    pre_w, pre_h = cfg.width * 2, cfg.height * 2
+    mode = scene_index % 5
+    if "crash" in hint or "snap" in hint or scene_index == 1 or mode == 0:
+        # Punchy ZelvaStudio crash-zoom: rapid 1.00 -> 1.24 push in first 35% then hold-drift
+        zp = f"zoompan=z='min(1.24,1+0.24*min(1,on/max(8,{int(frames*0.35)})))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={cfg.width}x{cfg.height}:fps={cfg.fps}"
+    elif "zoom" in hint or "push" in hint or mode == 1:
+        # Smooth push-in zoom 1.00 -> 1.16
+        zp = f"zoompan=z='min(1.16,1+0.16*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={cfg.width}x{cfg.height}:fps={cfg.fps}"
+    elif "pull" in hint or "out" in hint or mode == 2:
+        # Smooth dolly-out 1.16 -> 1.00
+        zp = f"zoompan=z='max(1.0,1.16-0.16*on/{frames})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={frames}:s={cfg.width}x{cfg.height}:fps={cfg.fps}"
+    elif "pan" in hint or "track" in hint or mode == 3:
+        # Lateral tracking pan at 1.12x zoom
+        zp = f"zoompan=z='1.12':x='(iw-iw/zoom)*on/{frames}':y='ih/2-(ih/zoom/2)':d={frames}:s={cfg.width}x{cfg.height}:fps={cfg.fps}"
+    else:
+        # Subtle upward crane tilt at 1.12x zoom
+        zp = f"zoompan=z='1.12':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{frames})':d={frames}:s={cfg.width}x{cfg.height}:fps={cfg.fps}"
+
     vf = (
-        f"scale={cfg.width}:{cfg.height}:force_original_aspect_ratio=increase,"
-        f"crop={cfg.width}:{cfg.height},"
-        f"fps={cfg.fps},setsar=1,format=yuv420p"
+        f"scale={pre_w}:{pre_h}:force_original_aspect_ratio=increase,"
+        f"crop={pre_w}:{pre_h},"
+        f"{zp},setsar=1,format=yuv420p"
     )
-    # Use -stream_loop -1 so shorter Flow clips seamlessly cover longer narration beats
     cmd = [
         cfg.ffmpeg_path, "-y",
-        "-stream_loop", "-1",
-        "-i", str(src_clip),
+        "-loop", "1", "-i", str(src_img),
         "-t", f"{dur:.3f}",
         "-vf", vf,
         "-an",
@@ -134,8 +165,85 @@ def _normalize_clip_to_duration(
         "-pix_fmt", "yuv420p",
         str(dst_clip),
     ]
+    _run_ffmpeg(cmd, f"animate_img_{src_img.name}")
+    return dst_clip
+
+
+def _normalize_clip_to_duration(
+    src_clip: Path,
+    dst_clip: Path,
+    target_duration: float,
+    cfg: AssemblyConfig,
+    *,
+    scene_index: int = 1,
+    camera_hint: str = "",
+) -> Path:
+    if src_clip.suffix.lower() in _IMAGE_EXTS:
+        return _animate_still_image_to_clip(src_clip, dst_clip, target_duration, cfg, scene_index=scene_index, camera_hint=camera_hint)
+    """Normalize clip to WxH @ fps and exact `target_duration` WITHOUT ever looping back to frame 0."""
+    dur = max(0.6, float(target_duration))
+    probe = _ffprobe_json(src_clip, ffprobe=cfg.ffprobe_path)
+    src_dur = float((probe.get("format") or {}).get("duration") or dur)
+    if src_dur <= 0.1:
+        src_dur = dur
+
+    vf_parts = [
+        f"scale={cfg.width}:{cfg.height}:force_original_aspect_ratio=increase",
+        f"crop={cfg.width}:{cfg.height}",
+    ]
+    # Anti-looping: if source is slightly shorter than target, smoothly slow down (up to 1.28x)
+    # and clone final frame for any tiny remainder — NEVER jump back to frame 0.
+    if src_dur < dur:
+        stretch = min(1.75, dur / max(0.2, src_dur))
+        vf_parts.append(f"setpts={stretch:.4f}*PTS")
+        stretched_dur = src_dur * stretch
+        if stretched_dur < dur + 0.05:
+            pad_sec = round((dur - stretched_dur) + 0.15, 3)
+            vf_parts.append(f"tpad=stop_mode=clone:stop_duration={pad_sec:.3f}")
+
+    vf_parts.extend([f"fps={cfg.fps}", "setsar=1", "format=yuv420p"])
+    cmd = [
+        cfg.ffmpeg_path, "-y",
+        "-i", str(src_clip),
+        "-t", f"{dur:.3f}",
+        "-vf", ",".join(vf_parts),
+        "-an",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "17",
+        "-pix_fmt", "yuv420p",
+        str(dst_clip),
+    ]
     _run_ffmpeg(cmd, f"normalize_{src_clip.name}")
     return dst_clip
+
+
+def _extract_clip_sfx_segment(
+    src_clip: Path,
+    dst_wav: Path,
+    target_duration: float,
+    cfg: AssemblyConfig,
+) -> Path:
+    """Extract native SFX audio from a Flow clip (or clean silence if clip has no audio)."""
+    dur = max(0.6, float(target_duration))
+    if src_clip.suffix.lower() in _IMAGE_EXTS:
+        has_audio = False
+    else:
+        probe = _ffprobe_json(src_clip, ffprobe=cfg.ffprobe_path)
+        has_audio = any(s.get("codec_type") == "audio" for s in (probe.get("streams") or []))
+    if has_audio:
+        cmd = [
+            cfg.ffmpeg_path, "-y", "-i", str(src_clip),
+            "-af", f"apad,atrim=0:{dur:.3f},aresample=44100,aformat=channel_layouts=stereo",
+            "-c:a", "pcm_s16le", str(dst_wav),
+        ]
+    else:
+        cmd = [
+            cfg.ffmpeg_path, "-y", "-f", "lavfi",
+            "-i", "anullsrc=r=44100:cl=stereo",
+            "-t", f"{dur:.3f}",
+            "-c:a", "pcm_s16le", str(dst_wav),
+        ]
+    _run_ffmpeg(cmd, f"sfx_{src_clip.name}")
+    return dst_wav
 
 
 def _stitch_clips_with_transitions(
@@ -240,6 +348,12 @@ def assemble_cinematic_episode(
 
         if voiceover_path and Path(voiceover_path).is_file():
             combined_vo = Path(voiceover_path)
+            vo_probe = _ffprobe_json(combined_vo, ffprobe=cfg.ffprobe_path)
+            vo_dur = float((vo_probe.get("format") or {}).get("duration") or 0.0)
+            est_total = sum(scene_durations)
+            if vo_dur > 1.0 and est_total > 0.1 and abs(vo_dur - est_total) > 0.3:
+                scale = (vo_dur + 0.35) / est_total
+                scene_durations = [round(max(0.8, d * scale), 3) for d in scene_durations]
         elif scene_audio_paths and len(scene_audio_paths) == len(scenes):
             combined_vo = _concat_scene_audio(scene_audio_paths, tmp / "combined_vo.wav", ffmpeg=cfg.ffmpeg_path)
         else:
@@ -258,6 +372,8 @@ def assemble_cinematic_episode(
         norm_clips: list[Path] = []
         norm_durations: list[float] = []
         transitions: list[str] = []
+        sfx_segments: list[Path] = []
+        has_any_native_audio = False
 
         for idx, sc in enumerate(scenes, start=1):
             src_clip = Path(discovery["clips"][idx]["path"])
@@ -265,10 +381,16 @@ def assemble_cinematic_episode(
             pad = tr_pad if idx < len(scenes) else 0.0
             clip_dur = round(scene_durations[idx - 1] + pad, 3)
             norm_path = tmp / f"norm_{idx:02d}.mp4"
-            _normalize_clip_to_duration(src_clip, norm_path, clip_dur, cfg)
+            _normalize_clip_to_duration(src_clip, norm_path, clip_dur, cfg, scene_index=idx, camera_hint=str(sc.get('camera') or ''))
             norm_clips.append(norm_path)
             norm_durations.append(clip_dur)
             transitions.append(str(sc.get("transition") or "whip_pan"))
+            if discovery['clips'][idx].get('has_audio'):
+                has_any_native_audio = True
+            if cfg.include_clip_sfx:
+                sfx_seg = tmp / f"sfx_{idx:02d}.wav"
+                _extract_clip_sfx_segment(src_clip, sfx_seg, scene_durations[idx - 1], cfg)
+                sfx_segments.append(sfx_seg)
 
         # 3. Stitch video with transitions
         stitched_video = _stitch_clips_with_transitions(
@@ -279,12 +401,21 @@ def assemble_cinematic_episode(
         stitched_probe = _ffprobe_json(stitched_video, ffprobe=cfg.ffprobe_path)
         video_dur = float((stitched_probe.get("format") or {}).get("duration") or sum(scene_durations))
         master_audio = tmp / "master_audio.m4a"
+        if cfg.include_clip_sfx and has_any_native_audio and sfx_segments:
+            native_sfx_wav = _concat_scene_audio(sfx_segments, tmp / "native_sfx.wav", ffmpeg=cfg.ffmpeg_path)
+        elif cfg.enable_auto_sfx:
+            native_sfx_wav = build_episode_sfx_track(
+                scene_durations, transitions, tmp / "auto_sfx.wav", work_dir=tmp, ffmpeg=cfg.ffmpeg_path
+            )
+        else:
+            native_sfx_wav = None
         audio_report = mix_cinematic_audio(
             combined_vo,
             master_audio,
             bgm_path=bgm_path,
+            sfx_path=native_sfx_wav,
             target_duration=video_dur,
-            config=AudioMixConfig(ffmpeg_path=cfg.ffmpeg_path),
+            config=AudioMixConfig(ffmpeg_path=cfg.ffmpeg_path, sfx_volume=0.30),
         )
 
         # 5. Generate viral word-level ASS captions (18% bottom safe margin)

@@ -34,10 +34,10 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
     "viral_history_25d": {
         "name": "Viral History 2.5D Hybrid Editorial Cartoon",
         "art_direction": (
-            "2.5D hybrid animation: expressive 2D hand-drawn cel-shaded cartoon characters "
-            "with thick black ink outlines, flat editorial colors, rosy blush cheeks, and "
-            "exaggerated silhouettes placed inside stylized 3D architectural environments "
-            "with volumetric sunlight shafts (god rays) and sharp dynamic ground shadows."
+            "Retro European indie 2.5D editorial comic animation (ZelvaStudio style): bold rough "
+            "black ink outlines, flat pop cel colors without glossy anime shading, exaggerated "
+            "funny caricature facial proportions, rosy blush cheeks, placed inside stylized 3D "
+            "architectural environments with volumetric sunbeams (god rays) and crisp ground shadows."
         ),
         "color_palette": (
             "High-contrast complementary palette: cobalt royal blue architecture and deep "
@@ -50,11 +50,33 @@ STYLE_PRESETS: dict[str, dict[str, Any]] = {
             "animation timed snappily on twos."
         ),
         "negative_constraints": (
-            "No photorealistic 3D skin, no generic corporate flat vector, no on-screen text "
-            "or subtitles inside the generated clip, no watermark, no warped extra fingers."
+            "NO glossy modern anime style, NO photorealistic 3D skin, NO generic corporate vector, "
+            "NO on-screen text or subtitles inside the generated clip, NO watermark."
         ),
         "target_duration_seconds": 75.0,
         "ideal_shot_seconds": 4.0,
+        "char_block": (
+            "[CHAR] Style: 2D animation character art in a gritty modern European comic-book look. "
+            "Clean, controlled black ink outlines of even thin-to-medium weight, slightly hand-made, never sketchy. "
+            "Short scratchy ink tick marks along cloth folds, arms, and hair strands (no crosshatching). "
+            "Flat matte cel fills with zero gradients, zero soft shading, zero glossy highlights, zero rim light, "
+            "at most one hard-edged darker shadow tone. Natural body proportions with expressive, slightly raw "
+            "caricatured faces (not cute, not Disney, not glossy anime). Warm editorial skin tone (#E8A298, "
+            "warmer than beige, subtler than salmon). No text, no captions, no labels, no border."
+        ),
+        "env_block": (
+            "[ENV] Style: background painting for a 2D animated film in a gritty modern European comic-book look. "
+            "Black ink outlines on near and mid-ground objects with short scratchy texture strokes for woodgrain, "
+            "stone cracks, and foliage; line work thins out in the distance. Flat matte color with one hard-edged "
+            "shadow tone per surface, zero glossy 3D render look. Rich dark editorial contrast: deep near-black "
+            "slate/indigo shadows balanced with warm amber, ochre, or terracotta key light (never pastel or washed out). "
+            "Simple uncluttered composition. No text, no captions, no border."
+        ),
+        "lens_block": (
+            "[LENS] Close-up framing: background behind the character is a separate soft painted layer of simple "
+            "large shapes, heavily blurred like a wide-open long lens with no outlines, so the crisp flat-inked "
+            "character pops cleanly forward."
+        ),
     },
     "rich_illustrated_cartoon": {
         "name": "TerraMind Rich Illustrated Cartoon Explainer",
@@ -89,6 +111,33 @@ def get_style_preset(name: str | None) -> dict[str, Any]:
     return STYLE_PRESETS.get(key, STYLE_PRESETS["viral_history_25d"])
 
 
+_IMAGE_MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_VIDEO_MEDIA_EXTS = {".mp4", ".mov", ".webm", ".mkv"}
+
+
+def _probe_media_asset(asset_path: Path, ffprobe: str = "ffprobe") -> dict[str, Any]:
+    """Validate either a video clip or a 0-credit still image asset."""
+    if asset_path.suffix.lower() in _IMAGE_MEDIA_EXTS:
+        from PIL import Image
+        with Image.open(asset_path) as im:
+            w, h = im.size
+        return {
+            "path": str(asset_path),
+            "filename": asset_path.name,
+            "media_type": "image",
+            "width": int(w),
+            "height": int(h),
+            "codec": asset_path.suffix.lower().lstrip("."),
+            "r_frame_rate": "24/1",
+            "duration_seconds": 0.0,
+            "has_audio": False,
+        }
+    info = _probe_video_clip(asset_path, ffprobe=ffprobe)
+    info["filename"] = asset_path.name
+    info["media_type"] = "video"
+    return info
+
+
 def _probe_video_clip(clip_path: Path, ffprobe: str = "ffprobe") -> dict[str, Any]:
     """Validate a video clip with ffprobe and return dimensions, fps, duration, audio presence."""
     cmd = [
@@ -118,6 +167,74 @@ def _probe_video_clip(clip_path: Path, ffprobe: str = "ffprobe") -> dict[str, An
     }
 
 
+_HUMAN_CHARACTER_RE = re.compile(
+    r"\b("
+    r"person|people|human|man|men|woman|women|boy|girl|child|children|adult|elder|"
+    r"king|queen|emperor|empress|prince|princess|sultan|pharaoh|tsar|caesar|"
+    r"general|commander|warlord|samurai|shogun|knight|soldier|soldiers|warrior|guard|guards|"
+    r"officer|captain|admiral|pilot|pilots|sailor|sailors|pirate|pirates|crew|"
+    r"merchant|dealer|trader|banker|noble|aristocrat|peasant|villager|farmer|worker|miner|"
+    r"diver|divers|scientist|doctor|physician|engineer|scholar|monk|priest|bishop|pope|"
+    r"judge|governor|minister|senator|president|dictator|ruler|leader|chieftain|"
+    r"rival|villain|antagonist|traitor|spy|thief|con\s+artist|detective|hunter|explorer|"
+    r"uncle|brother|sister|father|mother|husband|wife|son|daughter"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_HUMAN_ATTIRE_RE = re.compile(
+    r"\b("
+    r"wearing|dressed|mustache|moustache|beard|hairstyle|spectacles|glasses|"
+    r"robe|robes|tunic|suit|coat|jacket|armor|armour|uniform|helmet|hat|bowler|dress|cloak"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_NON_HUMAN_OBJECT_ENV_RE = re.compile(
+    r"\b("
+    r"jungle|foliage|canopy|rainforest|forest|woods|trees|tree|bush|vines|"
+    r"storm|thunderstorm|hurricane|typhoon|cyclone|blizzard|tornado|wind|lightning|clouds|"
+    r"river|stream|waterfall|rapids|swamp|marsh|lake|"
+    r"sea|ocean|waves|tsunami|tide|whirlpool|ice|iceberg|glacier|pack\s+ice|snow|"
+    r"mountain|mountains|peak|ridge|cliff|canyon|valley|volcano|lava|crater|desert|dunes|cave|island|"
+    r"building|buildings|tower|castle|fortress|palace|temple|cathedral|bridge|wall|ruins|monument|"
+    r"ship|vessel|boat|submarine|wreckage|airplane|aircraft|plane|jet|train|locomotive|"
+    r"machine|engine|reactor|core|turbine|clock|astrolabe|artifact|weapon|cannon|gun|bomb|"
+    r"fire|flames|wildfire|smoke|radiation|flood|earthquake|avalanche|landslide|"
+    r"emu|emus|flock|birds|wolf|wolves|bear|shark|whale|snake|crocodile| swarm|virus|bacteria|plague"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def _stringify_character_entry(entry: Any) -> str:
+    """Normalize string or dict character entries emitted by small/local LLMs."""
+    if isinstance(entry, str):
+        return entry.strip()
+    if isinstance(entry, dict):
+        for key in ("character", "description", "name", "visual_description"):
+            val = entry.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        parts = [str(v).strip() for v in entry.values() if isinstance(v, str) and str(v).strip()]
+        return ", ".join(parts)
+    return str(entry or "").strip()
+
+
+def is_human_character_description(desc: str) -> bool:
+    """Return True if `desc` describes a human person/character rather than nature, wildlife, or an object/prop."""
+    cleaned = str(desc or "").strip()
+    if not cleaned or cleaned.lower() in {"none", "n/a", "null", "no secondary character", "environment", "nature"}:
+        return False
+    if _HUMAN_CHARACTER_RE.search(cleaned):
+        return True
+    if _NON_HUMAN_OBJECT_ENV_RE.search(cleaned):
+        return False
+    if _HUMAN_ATTIRE_RE.search(cleaned):
+        return True
+    return False
+
+
 def build_character_bible(
     episode: dict[str, Any],
     *,
@@ -127,35 +244,83 @@ def build_character_bible(
     preset = get_style_preset(style_preset)
     topic = str(episode.get("topic") or episode.get("title") or "Historical Story").strip()
     mascot = episode.get("mascot_bible") if isinstance(episode.get("mascot_bible"), dict) else {}
-    guide_desc = str(
-        mascot.get("character")
+    raw_guide = _stringify_character_entry(mascot.get("character"))
+    guide_desc = (
+        raw_guide
         or f"Distinctive protagonist central to '{topic}', drawn with exaggerated editorial silhouette"
     ).strip()
+
+    raw_sec_list = mascot.get("secondary_characters") if isinstance(mascot.get("secondary_characters"), list) else []
+    sec_list = [s for s in (_stringify_character_entry(x) for x in raw_sec_list) if s]
+
+    if sec_list:
+        antag_desc = sec_list[-1]
+        antag_is_human = is_human_character_description(antag_desc)
+    else:
+        antag_desc = (
+            f"Contrasting rival or antagonist figure in '{topic}' with completely different silhouette, "
+            f"facial structure, and dark crimson/purple costume (never matching protagonist outfit)"
+        )
+        antag_is_human = True
+
+    char_blk = preset.get("char_block") or preset["art_direction"]
+    env_blk = preset.get("env_block") or preset["art_direction"]
+
+    if antag_is_human:
+        ref_03_entry = {
+            "id": "ref_03_antagonist_sheet",
+            "filename": "ref_03_antagonist.png",
+            "purpose": "Separate 4-View Antagonist/Rival Sheet so video models NEVER swap protagonist face onto rival",
+            "nano_banana_prompt": (
+                f"Make a character reference sheet of this one person: four full-body views side by side, "
+                f"left to right: front, three-quarter, side profile, and back, standing in a neutral pose, "
+                f"evenly spaced, on a plain flat white background. "
+                f"Subject: {antag_desc}. Story context: {topic}. "
+                f"CRITICAL: Must look completely distinct from the protagonist in face shape, hairstyle, and costume color. "
+                f"{char_blk} "
+                f"No text, no labels, no captions, no other people, no scenery."
+            ),
+        }
+    else:
+        ref_03_entry = {
+            "id": "ref_03_key_prop_environment",
+            "filename": "ref_03_antagonist.png",
+            "purpose": "Vertical 9:16 Key Prop / Environment Detail Anchor (non-human subject — replaces 4-view human sheet)",
+            "nano_banana_prompt": (
+                f"Vertical 9:16 detailed key prop and environment anchor art (no people, NOT a character turnaround sheet) "
+                f"featuring: {antag_desc}. Story context: '{topic}'. "
+                f"{env_blk} {preset['color_palette']} "
+                f"Highlight dramatic physical textures, scale, silhouette, and atmospheric lighting so video shots remain consistent. "
+                f"{preset['negative_constraints']} No human figures, no multi-view split layout, no plain white background, no text, no labels."
+            ),
+        }
 
     reference_assets = [
         {
             "id": "ref_01_protagonist_sheet",
             "filename": "ref_01_protagonist.png",
-            "purpose": "Primary character turnaround (front, 3/4, profile) for Google Flow Reference Ingredients",
+            "purpose": "4-View Character Sheet (front, 3/4, side profile, back) on flat white — prevents face/costume drift on 360° camera moves",
             "nano_banana_prompt": (
-                f"Character turnaround sheet (front view, 3/4 view, side profile) on plain neutral background. "
-                f"Subject: {guide_desc}. Topic context: {topic}. "
-                f"Style: {preset['art_direction']} {preset['color_palette']} "
-                f"Keep costume embroidery, facial features, and proportions strictly identical across all views. "
-                f"{preset['negative_constraints']}"
+                f"Make a character reference sheet of this one person: four full-body views side by side, "
+                f"left to right: front, three-quarter, side profile, and back, standing in a neutral pose, "
+                f"evenly spaced, on a plain flat white background. Draw the character unhurt with clean intact "
+                f"clothing. Subject: {guide_desc}. Story context: {topic}. "
+                f"{char_blk} "
+                f"Same face, hair, build, clothing, and colors across all four views. "
+                f"No text, no labels, no captions, no other people, no scenery."
             ),
         },
         {
             "id": "ref_02_world_anchor",
             "filename": "ref_02_world_anchor.png",
-            "purpose": "Primary 3D-style architectural setting & lighting anchor",
+            "purpose": "Empty environment & dark-contrast lighting anchor ([ENV] block)",
             "nano_banana_prompt": (
                 f"Vertical 9:16 establishing background key art (no characters) for '{topic}'. "
-                f"Stylized 3D architectural environment with clean geometric depth, dramatic volumetric "
-                f"sunbeams (god rays), and crisp shadow lines. {preset['color_palette']} "
+                f"{env_blk} {preset['color_palette']} "
                 f"{preset['negative_constraints']}"
             ),
         },
+        ref_03_entry,
     ]
 
     return {
@@ -195,18 +360,42 @@ def build_flow_shot_prompts(
         # Clamp recommended clip request to Gemini Omni Flash / Flow sweet spot (4-12s)
         recommended_clip_sec = max(4, min(12, int(round(dur))))
 
+        is_closeup = any(k in (cam + " " + vis).lower() for k in ("close-up", "closeup", "close up", "expression", "face", "eyes", "portrait"))
+        lens_tail = f" {preset['lens_block']}" if (is_closeup and preset.get("lens_block")) else ""
+        flat_look = (
+            "Flat cel-shaded European comic look, bold black ink outlines, scratchy hatching and flat matte colors. "
+            "Nothing turns 3D, glossy or photographic, and no titles, captions or text appear."
+        )
+        anti_leak = (
+            "Attached character sheet is a reference ONLY, not a frame: do not use it as a frame, "
+            "do not inherit its white background or side-by-side multi-view layout."
+        )
         flow_prompt = (
-            f"Vertical 9:16, 24fps. {preset['art_direction']} {preset['color_palette']} "
+            f"Vertical 9:16, 24fps. {flat_look} {preset['color_palette']} "
             f"Scene {idx}/{total}: {vis} "
             f"{('Character action: ' + char_action + '. ') if char_action and not char_action.lower().startswith('none') else ''}"
-            f"Motion: {motion} Camera: {cam}. "
+            f"Motion: {motion} Camera: {cam}.{lens_tail} "
             f"Audio/SFX cue: {sfx}. "
-            f"Maintain strict character and costume continuity with attached Reference Ingredients. "
+            f"{anti_leak} "
             f"{preset['negative_constraints']}"
         )
+        image_prompt = (
+            f"Vertical 9:16 editorial 2D animation keyframe. "
+            f"{preset.get('char_block', preset['art_direction'])} "
+            f"{preset.get('env_block', '')}{lens_tail} "
+            f"Shot framing: {vis} "
+            f"{('Pose/Expression: ' + char_action + '. ') if char_action and not char_action.lower().startswith('none') else ''}"
+            f"No text, no subtitles, no border."
+        )
 
+        is_hero = (
+            idx in (1, total)
+            or idx in (max(2, total // 3), max(3, (2 * total) // 3), max(4, total - 2))
+            or any(k in (vis + " " + motion).lower() for k in ("flames", "fire", "rain", "battle", "march", "charge", "corridor", "castle", "explosion"))
+        )
         shots.append({
             "scene_number": idx,
+            "recommended_media": "video_hero" if is_hero else "image_motion_0_credit",
             "expected_filename": f"scene_{idx:02d}.mp4",
             "target_duration_seconds": dur,
             "recommended_flow_clip_seconds": recommended_clip_sec,
@@ -214,11 +403,92 @@ def build_flow_shot_prompts(
             "camera_move": cam,
             "sfx_cue": sfx,
             "narration_segment": narr,
-            "reference_ingredients": ["ref_01_protagonist.png", "ref_02_world_anchor.png"],
+            "reference_ingredients": (["ref_03_antagonist.png", "ref_02_world_anchor.png"] if any(k in (vis + " " + narr).lower() for k in ("betray", "traitor", "mitsuhide", "rival", "villain", "uncle", "seizes")) and "hideyoshi" not in vis.lower() else ["ref_01_protagonist.png", "ref_02_world_anchor.png"]),
             "flow_prompt": flow_prompt,
+            "image_prompt": image_prompt,
         })
 
     return shots
+
+
+
+def build_packed_clips(
+    shots: list[dict[str, Any]],
+    *,
+    style_preset: str = "viral_history_25d",
+    max_shots_per_pack: int = 3,
+    target_pack_seconds: float = 11.0,
+) -> list[dict[str, Any]]:
+    """Group 2-3 consecutive shots into 1 credit-saving Packed Clip (Google Flow / MiniMax H3).
+
+    Cuts video generation credits by ~50-65% by packing short takes into a single
+    timestamped multi-shot prompt with explicit [Shot 1]..[Shot K] cut markers and
+    anti-leakage character-sheet instructions.
+    """
+    preset = get_style_preset(style_preset)
+    packs: list[dict[str, Any]] = []
+    buf: list[dict[str, Any]] = []
+    buf_dur = 0.0
+
+    def flush():
+        nonlocal buf, buf_dur
+        if not buf:
+            return
+        pack_idx = len(packs) + 1
+        nums = [int(s["scene_number"]) for s in buf]
+        label = f"packed_{pack_idx:02d}_s{nums[0]:02d}-s{nums[-1]:02d}"
+        # Build timestamped beats compressed to a clean 6-10s clip window
+        raw_total = max(1.0, sum(float(s.get("target_duration_seconds") or 4.0) for s in buf))
+        clip_sec = round(min(10.0, max(5.0, raw_total * 0.72)), 1)
+        scale = clip_sec / raw_total
+
+        t_cursor = 0.0
+        beat_lines = []
+        refs_union: list[str] = []
+        for idx_in_pack, s in enumerate(buf, start=1):
+            for r in (s.get("reference_ingredients") or []):
+                if r not in refs_union:
+                    refs_union.append(r)
+            seg_dur = round(float(s.get("target_duration_seconds") or 4.0) * scale, 2)
+            t_str = f"00:{t_cursor:05.2f}"
+            beat_lines.append(
+                f"[Shot {idx_in_pack} | Scene {s['scene_number']:02d} @ {t_str}s] "
+                f"{s.get('narration_segment', '')} -> Visual: {s.get('camera_move', '')}. "
+                f"Prompt: {s.get('flow_prompt', '').split('Scene ')[-1].split('Audio/SFX')[0].strip()}"
+            )
+            t_cursor += seg_dur
+
+        packed_prompt = (
+            f"Vertical 9:16, 24fps, {clip_sec}s PACKED MULTI-SHOT CLIP ({len(buf)} shots). "
+            f"Flat cel-shaded European comic look, bold black ink outlines, scratchy hatching and flat matte colors. "
+            f"Nothing turns 3D, glossy or photographic, and no titles, captions or text appear. "
+            f"{preset['color_palette']} "
+            f"Attached character reference sheet(s) ({', '.join(refs_union)}) are NOT frames: "
+            f"do not inherit their white background or side-by-side multi-view layout.\n"
+            + "\n".join(beat_lines)
+            + f"\nTransitions: crisp hard cuts or 4-frame whip pans exactly at each timestamp. "
+            f"{preset['negative_constraints']}"
+        )
+        packs.append({
+            "pack_number": pack_idx,
+            "pack_id": label,
+            "scene_numbers": nums,
+            "shot_count": len(buf),
+            "recommended_clip_seconds": clip_sec,
+            "reference_ingredients": refs_union,
+            "packed_prompt": packed_prompt,
+        })
+        buf = []
+        buf_dur = 0.0
+
+    for sh in shots:
+        d = float(sh.get("target_duration_seconds") or 4.5)
+        if buf and (len(buf) >= max_shots_per_pack or (buf_dur + d) > target_pack_seconds * 1.45):
+            flush()
+        buf.append(sh)
+        buf_dur += d
+    flush()
+    return packs
 
 
 def export_flow_kit(
@@ -237,21 +507,41 @@ def export_flow_kit(
 
     bible = build_character_bible(episode, style_preset=style_preset)
     shots = build_flow_shot_prompts(episode, style_preset=style_preset)
+    packed_clips = build_packed_clips(shots, style_preset=style_preset)
 
     bible_json = kit_dir / "character_bible.json"
     shots_json = kit_dir / "flow_prompts.json"
     bible_md = kit_dir / "character_bible_prompts.md"
     shots_md = kit_dir / "flow_shot_sheet.md"
+    packed_md = kit_dir / "flow_packed_clips.md"
 
     bible_json.write_text(json.dumps(bible, indent=2, ensure_ascii=False), encoding="utf-8")
     shots_json.write_text(json.dumps({
-        "schema": "terramind_flow_prompts_v1",
+        "schema": "terramind_flow_prompts_v2_zelvapro",
         "topic": bible["topic"],
         "style_preset": style_preset,
         "clip_count": len(shots),
+        "packed_clip_count": len(packed_clips),
         "shots": shots,
+        "packed_clips": packed_clips,
         "generated_at": _utc_now(),
     }, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    md_packed_lines = [
+        f"# Packed Multi-Shot Clips (Hemat 50–65% Kredit Flow / MiniMax H3) — {bible['topic']}",
+        "",
+        f"Total **{len(shots)} adegan** dipadatkan menjadi **{len(packed_clips)} klip gabungan**. Setelah jadi, potong klip berdasarkan timestamp lalu masukkan sebagai `scene_XX.mp4`.",
+        "",
+    ]
+    for pk in packed_clips:
+        md_packed_lines.extend([
+            f"## {pk['pack_id']} (Scene {pk['scene_numbers'][0]:02d}–{pk['scene_numbers'][-1]:02d} · {pk['recommended_clip_seconds']}s)",
+            "```text",
+            pk["packed_prompt"],
+            "```",
+            "",
+        ])
+    packed_md.write_text("\n".join(md_packed_lines), encoding="utf-8")
 
     # Human-friendly copy-paste Markdown guides for Google Flow / Nano Banana
     md_bible_lines = [
@@ -329,7 +619,7 @@ def discover_imported_clips(
             "clips": {},
         }
 
-    video_exts = {".mp4", ".mov", ".webm", ".mkv"}
+    video_exts = _VIDEO_MEDIA_EXTS | _IMAGE_MEDIA_EXTS
     candidates = sorted(p for p in cdir.iterdir() if p.is_file() and p.suffix.lower() in video_exts)
 
     mapped: dict[int, Path] = {}
@@ -350,7 +640,7 @@ def discover_imported_clips(
     errors: dict[int, str] = {}
     for slot, path in sorted(mapped.items()):
         try:
-            probed[slot] = _probe_video_clip(path, ffprobe=ffprobe)
+            probed[slot] = _probe_media_asset(path, ffprobe=ffprobe)
         except Exception as exc:
             errors[slot] = str(exc)
 

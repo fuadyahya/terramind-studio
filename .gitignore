@@ -79,6 +79,7 @@ skills-lock.json
 
 # --- Phase 1 Git hygiene additions ---
 jobs/
+models/
 *.mkv
 *.db-wal
 *.db-shm
